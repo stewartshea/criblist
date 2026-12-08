@@ -24,8 +24,8 @@
 // the tag is missing or a floating tag such as `latest` (the whole point is an
 // immutable ref), or when a file that should hold an image line does not.
 //
-import { readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -83,7 +83,14 @@ if (tag === 'latest' || tag === 'main' || tag === 'dev') {
   );
 }
 
-const dir = resolve(REPO_ROOT, dirArg);
+// Absolute, or relative to the current directory when it exists there (running
+// by hand from an ovh-flux checkout), otherwise relative to this repo's root
+// (the release workflow, where ovh-flux is checked out under ./ovh-flux).
+const dir = isAbsolute(dirArg)
+  ? dirArg
+  : existsSync(dirArg)
+    ? resolve(dirArg)
+    : resolve(REPO_ROOT, dirArg);
 const files = ['api-deployment.yaml', 'web-deployment.yaml', 'backup-deployment.yaml'];
 const changed = [];
 let matched = 0;
