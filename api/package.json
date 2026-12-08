@@ -11,7 +11,9 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "db:init": "tsx scripts/init-db.ts",
-    "db:seed": "node dist/scripts/seed-test-data.js"
+    "db:seed": "node dist/scripts/seed-test-data.js",
+    "db:backup": "node dist/backup-cli.js backup",
+    "db:restore": "node dist/backup-cli.js restore"
   },
   "keywords": [
     "criblist",
