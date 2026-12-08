@@ -80,6 +80,59 @@ export const REGISTRY_MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_mcp_tokens_user ON mcp_tokens(family_id, user_id);
     `,
   },
+  {
+    // Email verification, password reset, and outbound (SMTP) settings.
+    //
+    // The token/expiry columns let an account prove ownership of its email and
+    // recover a forgotten password. The app_settings columns mirror the signup
+    // switch: an instance-level policy (`email_verification`) plus the SMTP
+    // credentials used to deliver every outbound message. Secrets (smtp_pass)
+    // are redacted before they ever leave the server.
+    //
+    // Guarded with `run` rather than plain SQL because SQLite has no ADD COLUMN
+    // IF NOT EXISTS: a registry provisioned at v1 already carries the
+    // user_routing token columns via CREATE TABLE IF NOT EXISTS, so the adds
+    // must be a no-op there rather than throwing and blocking the registry open.
+    version: 3,
+    name: 'registry-email-smtp',
+    run: (raw) => {
+      const userColumns = raw.pragma('table_info(user_routing)') as Array<{ name: string }>;
+      const userHas = (name: string) => userColumns.some((c) => c.name === name);
+      if (!userHas('verification_token')) {
+        raw.exec('ALTER TABLE user_routing ADD COLUMN verification_token TEXT');
+      }
+      if (!userHas('verification_expires')) {
+        raw.exec('ALTER TABLE user_routing ADD COLUMN verification_expires TEXT');
+      }
+      if (!userHas('reset_token')) {
+        raw.exec('ALTER TABLE user_routing ADD COLUMN reset_token TEXT');
+      }
+      if (!userHas('reset_expires')) {
+        raw.exec('ALTER TABLE user_routing ADD COLUMN reset_expires TEXT');
+      }
+
+      const settingsColumns = raw.pragma('table_info(app_settings)') as Array<{ name: string }>;
+      const settingsHas = (name: string) => settingsColumns.some((c) => c.name === name);
+      if (!settingsHas('email_verification')) {
+        raw.exec('ALTER TABLE app_settings ADD COLUMN email_verification INTEGER NOT NULL DEFAULT 0');
+      }
+      if (!settingsHas('smtp_host')) {
+        raw.exec('ALTER TABLE app_settings ADD COLUMN smtp_host TEXT');
+      }
+      if (!settingsHas('smtp_port')) {
+        raw.exec('ALTER TABLE app_settings ADD COLUMN smtp_port INTEGER DEFAULT 587');
+      }
+      if (!settingsHas('smtp_user')) {
+        raw.exec('ALTER TABLE app_settings ADD COLUMN smtp_user TEXT');
+      }
+      if (!settingsHas('smtp_pass')) {
+        raw.exec('ALTER TABLE app_settings ADD COLUMN smtp_pass TEXT');
+      }
+      if (!settingsHas('smtp_from')) {
+        raw.exec('ALTER TABLE app_settings ADD COLUMN smtp_from TEXT');
+      }
+    },
+  },
 ];
 
 // ---------------------------------------------------------------------------

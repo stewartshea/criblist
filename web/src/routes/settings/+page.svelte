@@ -7,7 +7,8 @@
 	import { authActions } from '$lib/stores/auth';
 	import { notify, fail } from '$lib/stores/feedback';
 	import ThemePicker from '$lib/components/ThemePicker.svelte';
-	import { Copy, LogOut, RefreshCw, Mail, UserPlus, Check, KeyRound, Trash2 } from 'lucide-svelte';
+	import AdminPanel from '$lib/components/AdminPanel.svelte';
+	import { Copy, LogOut, RefreshCw, Mail, UserPlus, Check, KeyRound, Trash2, Shield } from 'lucide-svelte';
 	import type { Invitation, McpToken } from '$lib/api';
 
 	let invitations: Invitation[] = [];
@@ -47,6 +48,7 @@
 	$: user = $appStore.user;
 	$: family = $appStore.family;
 	$: memberCount = $appStore.members.length;
+	$: isPlatformAdmin = $appStore.user?.isPlatformAdmin ?? false;
 
 	async function loadInvitations() {
 		try {
@@ -66,10 +68,15 @@
 		try {
 			const res = await familiesAPI.invite(email);
 			const fid = res.invitation.familyId ?? family?.id ?? '';
-			inviteLink = `${browser ? window.location.origin : ''}/join?family=${fid}&token=${res.invitation.token}`;
+			inviteLink =
+				res.inviteUrl || `${browser ? window.location.origin : ''}/join?family=${fid}&token=${res.invitation.token}`;
 			inviteEmail = '';
 			await loadInvitations();
-			notify('Invitation created — share the link with your family member.');
+			notify(
+				res.emailSent
+					? `Invitation emailed to ${email}.`
+					: 'Invitation created — share the link with your family member.'
+			);
 		} catch (err) {
 			const e = err as { response?: { data?: { error?: string } } };
 			fail(e.response?.data?.error || 'Could not create the invitation.');
@@ -208,7 +215,14 @@
 	</header>
 
 	<section class={card}>
-		<h2 class="mb-3 font-display text-lg font-semibold text-ink">Account</h2>
+		<div class="mb-3 flex items-center justify-between gap-3">
+			<h2 class="font-display text-lg font-semibold text-ink">Account</h2>
+			{#if isPlatformAdmin}
+				<span class="inline-flex items-center gap-1.5 rounded-full border border-accent/40 bg-accent-soft px-2.5 py-1 text-xs font-semibold text-ink">
+					<Shield size={13} strokeWidth={2.6} class="text-accent" /> Platform Admin
+				</span>
+			{/if}
+		</div>
 		<dl class="space-y-2 text-sm">
 			<div class="flex justify-between gap-4">
 				<dt class="text-ink-soft">Name</dt>
@@ -381,6 +395,10 @@
 			<RefreshCw size={16} strokeWidth={2.4} class={syncing ? 'animate-spin' : ''} /> Sync now
 		</button>
 	</section>
+
+	{#if isPlatformAdmin}
+		<AdminPanel isAdmin={isPlatformAdmin} />
+	{/if}
 
 	<section class={card}>
 		<button

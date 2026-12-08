@@ -19,6 +19,9 @@ export interface User {
 	email: string;
 	firstName: string;
 	lastName: string;
+	/** True for the single platform administrator of this instance. */
+	isPlatformAdmin?: boolean;
+	emailVerified?: boolean;
 }
 
 export interface Family {

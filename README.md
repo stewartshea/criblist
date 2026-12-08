@@ -85,9 +85,10 @@ the data volume.
 | `CRIBLIST_DATA_DIR` | no | Data root. Default `/data` in Compose, `./data` locally |
 | `PORT` | no | API port. Default `3010` (CribTracker uses `3000`) |
 | `WEB_PORT` | no | Web port. Default `3011` (CribTracker uses `3001`) |
-| `ADMIN_EMAIL` | no | Grants platform admin on first boot |
+| `ADMIN_EMAIL` | no | Platform admin email. Promoted on register/login and at boot |
 | `SIGNUP_ENABLED` | no | Set to enable open registration |
 | `PUBLIC_URL` | no | Origin used in verification/reset emails |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM` | no | Seed outbound email for invitations, verification, and password reset. Once saved in the Platform Admin panel, the stored values win |
 | `API_PROXY_TARGET` | no | Where the web server forwards `/api` |
 | `CRIBLIST_BRIDGE_SECRET` | no | HMAC secret for the CribTracker bridge. Blank disables it |
 | `LOG_LEVEL` | no | API log verbosity: `debug`, `info` (default), `warn`, `error`, `silent` |

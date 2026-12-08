@@ -62,7 +62,7 @@ lives on a different origin.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `ADMIN_EMAIL` | *(empty)* | Grants platform admin on first boot. Empty means the first registered user becomes admin. |
+| `ADMIN_EMAIL` | *(empty)* | Platform admin email. Promoted on register/login and at boot. Empty means the first registered user becomes admin. |
 | `SIGNUP_ENABLED` | *(empty — allowed)* | `false` blocks registration and is authoritative over the Admin toggle. |
 | `PUBLIC_URL` | `FRONTEND_URL` | Origin used in verification and password-reset emails. **Must be public, not `localhost`.** |
 
@@ -71,6 +71,22 @@ Verification and reset links are built from this. Left at `localhost`, your
 household receives a link that only resolves on the server itself. Set it to
 your public origin: `https://criblist.example.com`.
 :::
+
+## Outbound email (SMTP)
+
+CribList sends family invitations, email verification, and password-reset mail
+when SMTP is configured. These variables **seed** the stored settings on first
+boot (and act as a fallback while none are saved); once an admin saves SMTP from
+the Platform Admin panel, the stored values win and the environment variables are
+ignored. Configure SMTP from the app if you prefer — the variables are optional.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `SMTP_HOST` | *(empty)* | SMTP server hostname, e.g. `smtp.example.com` |
+| `SMTP_PORT` | `587` | SMTP port. `465` uses implicit TLS. |
+| `SMTP_USER` | *(empty)* | SMTP username, when the server requires auth |
+| `SMTP_PASS` | *(empty)* | SMTP password, stored encrypted at rest by SQLCipher |
+| `SMTP_FROM` | `CribList <criblist@HOST>` | From header. Bare address or `Name <addr@example.com>`. |
 
 ## CribTracker bridge
 
@@ -115,6 +131,13 @@ ALLOWED_HOSTS=criblist.example.com
 ADMIN_EMAIL=you@example.com
 SIGNUP_ENABLED=false
 PUBLIC_URL=https://criblist.example.com
+
+# --- optional: outbound email (blank configures it from the Admin panel) ---
+# SMTP_HOST=smtp.example.com
+# SMTP_PORT=587
+# SMTP_USER=
+# SMTP_PASS=
+# SMTP_FROM=CribList <no-reply@example.com>
 
 # --- optional: CribTracker bridge (blank disables it) ---
 # CRIBLIST_BRIDGE_SECRET=

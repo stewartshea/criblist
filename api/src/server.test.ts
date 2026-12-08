@@ -7,7 +7,7 @@
 //   3. The privacy invariant: a family member can see and collaborate on
 //      `family` items but never another member's `private` items.
 //   4. Kanban mechanics: moving a card between columns and toggling subtasks.
-import { describe, it, expect, beforeAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import app from './server';
 
 interface ApiResult {
@@ -320,5 +320,118 @@ describe('Criblist workspace API', () => {
     expect(boot.body.counts.starred).toBeGreaterThanOrEqual(1);
     expect(boot.body.counts.assignedToMe).toBeGreaterThanOrEqual(1);
     expect(boot.body.counts.inbox).toBeGreaterThanOrEqual(1);
+  });
+});
+
+// ── Platform admin promotion + the admin settings surface ──────────────────
+//
+// ADMIN_EMAIL is the switch that designates the platform admin. These tests set
+// it after the workspace suite has already registered (and auto-promoted) its
+// first user, which is exactly the "set it in .env and it wasn't honoured"
+// case: the promotion must take effect on the next register/login without a
+// container restart.
+describe('Platform admin promotion and settings', () => {
+  const ADMIN_EMAIL = 'admin@example.com';
+  const admin = {} as Account;
+  const regular = {} as Account;
+  let priorAdminEmail: string | undefined;
+
+  beforeAll(async () => {
+    priorAdminEmail = process.env.ADMIN_EMAIL;
+    process.env.ADMIN_EMAIL = ADMIN_EMAIL;
+
+    // The ADMIN_EMAIL account registers second (owner@example.com already
+    // exists from the suite above and was the fallback admin) — it must still
+    // be promoted at registration.
+    const reg = await register(ADMIN_EMAIL, 'Ada', 'Admin');
+    expect(reg.status).toBe(200);
+    admin.token = reg.body.token;
+    admin.userId = reg.body.user.id;
+    admin.email = reg.body.user.email;
+
+    const reg2 = await register('regular@example.com', 'Rita', 'Regular');
+    expect(reg2.status).toBe(200);
+    regular.token = reg2.body.token;
+    regular.userId = reg2.body.user.id;
+    regular.email = reg2.body.user.email;
+  });
+
+  afterAll(() => {
+    if (priorAdminEmail === undefined) delete process.env.ADMIN_EMAIL;
+    else process.env.ADMIN_EMAIL = priorAdminEmail;
+  });
+
+  it('promotes the ADMIN_EMAIL account at registration and reports it on /me', async () => {
+    const me = await req('GET', '/api/v1/auth/me', { token: admin.token });
+    expect(me.status).toBe(200);
+    expect(me.body.user.isPlatformAdmin).toBe(true);
+  });
+
+  it('honours ADMIN_EMAIL on login (no restart needed)', async () => {
+    const login = await req('POST', '/api/v1/auth/login', {
+      body: { email: ADMIN_EMAIL, password: 'TestPass123!' },
+    });
+    expect(login.status).toBe(200);
+    expect(login.body.user.isPlatformAdmin).toBe(true);
+  });
+
+  it('exposes isPlatformAdmin=false on the bootstrap payload for a regular account', async () => {
+    const boot = await req('GET', '/api/v1/bootstrap', { token: regular.token });
+    expect(boot.status).toBe(200);
+    expect(boot.body.user.isPlatformAdmin).toBe(false);
+  });
+
+  it('serves settings, overview, and registry to the platform admin', async () => {
+    const settings = await req('GET', '/api/v1/settings', { token: admin.token });
+    expect(settings.status).toBe(200);
+    expect(typeof settings.body.settings.signupEnabled).toBe('boolean');
+    expect(settings.body.settings.smtpConfigured).toBe(false);
+
+    const overview = await req('GET', '/api/v1/settings/overview', { token: admin.token });
+    expect(overview.status).toBe(200);
+    expect(overview.body.overview.rollup.accounts).toBeGreaterThan(0);
+    expect(overview.body.overview.rollup.platformAdmins).toBe(1);
+    expect(Array.isArray(overview.body.overview.components)).toBe(true);
+    expect(overview.body.overview.components.map((c: any) => c.key)).toEqual(
+      expect.arrayContaining(['registry', 'families', 'mail']),
+    );
+
+    const registry = await req('GET', '/api/v1/settings/registry', { token: admin.token });
+    expect(registry.status).toBe(200);
+    expect(Array.isArray(registry.body.registry.families)).toBe(true);
+    expect(Array.isArray(registry.body.registry.users)).toBe(true);
+    const adminRow = registry.body.registry.users.find((u: any) => u.email === ADMIN_EMAIL);
+    expect(adminRow.isPlatformAdmin).toBe(true);
+  });
+
+  it('rejects non-admin access to the admin settings surface with 403', async () => {
+    for (const path of ['/api/v1/settings', '/api/v1/settings/overview', '/api/v1/settings/registry']) {
+      const res = await req('GET', path, { token: regular.token });
+      expect(res.status, path).toBe(403);
+    }
+  });
+
+  it('persists SMTP settings via PUT and reflects them in GET', async () => {
+    const put = await req('PUT', '/api/v1/settings', {
+      token: admin.token,
+      body: {
+        smtpHost: 'smtp.example.com',
+        smtpPort: 2525,
+        smtpUser: 'mailer@example.com',
+        smtpPass: 'sup3r-secret',
+        smtpFrom: 'CribList <no-reply@example.com>',
+      },
+    });
+    expect(put.status).toBe(200);
+
+    const settings = await req('GET', '/api/v1/settings', { token: admin.token });
+    expect(settings.body.settings.smtpHost).toBe('smtp.example.com');
+    expect(settings.body.settings.smtpPort).toBe(2525);
+    expect(settings.body.settings.smtpUser).toBe('mailer@example.com');
+    expect(settings.body.settings.smtpFrom).toBe('CribList <no-reply@example.com>');
+    expect(settings.body.settings.smtpConfigured).toBe(true);
+
+    // The password is never echoed back, only its presence.
+    expect(settings.body.settings.smtpPass).toBeUndefined();
   });
 });

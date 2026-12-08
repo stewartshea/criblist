@@ -24,7 +24,8 @@
 		Plus,
 		LogOut,
 		Settings as SettingsIcon,
-		RefreshCw
+		RefreshCw,
+		Shield
 	} from 'lucide-svelte';
 
 	// Apply the saved palette before first paint.
@@ -163,6 +164,11 @@
 								<p class="truncate text-sm font-semibold text-ink">
 									{$appStore.user ? `${$appStore.user.firstName} ${$appStore.user.lastName}` : 'Signed in'}
 								</p>
+								{#if $appStore.user?.isPlatformAdmin}
+									<span class="mt-1 inline-flex items-center gap-1 rounded-full border border-accent/40 bg-accent-soft px-2 py-0.5 text-[11px] font-semibold text-ink">
+										<Shield size={12} strokeWidth={2.6} class="text-accent" /> Platform Admin
+									</span>
+								{/if}
 								<p class="truncate text-xs text-ink-soft">{$appStore.family?.name ?? $authStore.user?.email ?? ''}</p>
 							</div>
 							<a

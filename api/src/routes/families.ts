@@ -9,6 +9,8 @@ import jwt from 'jsonwebtoken';
 import { randomBytes } from 'node:crypto';
 import { NAMESPACE_HOUSEHOLD_ID } from '../db-core';
 import { ensureRegistry, getFamilyClient, removeFamily } from '../namespaces';
+import { getAppSettings, sendMail, smtpConfigured, baseUrl } from '../mail';
+import { renderFamilyInviteEmail } from '../mail-templates';
 import { jwtSecret, type AuthEnv } from '../auth';
 
 const familyRoutes = new Hono<AuthEnv>();
@@ -134,11 +136,41 @@ familyRoutes.post('/invitations', zValidator('json', inviteSchema), async (c) =>
     inviteId = ins.lastInsertRowid;
   }
 
-  // No SMTP in Criblist: the invitation is returned directly so it can be
-  // shared as a link (the web app builds /join?family=…&token=…).
+  // The link the invitee opens. Always returned, whether or not email is set up,
+  // so the inviter can share it directly when SMTP is unavailable.
+  const inviteUrl = `${baseUrl()}/join?family=${encodeURIComponent(familyId)}&token=${encodeURIComponent(token)}`;
+
+  // Send the invitation by email when SMTP is configured. A failure never rolls
+  // back the pending invitation — the link stays valid so it can be shared.
+  let emailSent = false;
+  const settings = await getAppSettings();
+  if (smtpConfigured(settings)) {
+    try {
+      const registry = await ensureRegistry();
+      const famRes = await registry.execute({
+        sql: 'SELECT name FROM families WHERE family_id = ? LIMIT 1',
+        args: [familyId],
+      });
+      const familyName = String(famRes.rows[0]?.name ?? 'the family');
+      const inviterRes = await db.execute({
+        sql: 'SELECT first_name FROM users WHERE id = ? LIMIT 1',
+        args: [userId],
+      });
+      const inviterName = String(inviterRes.rows[0]?.first_name ?? '');
+      await sendMail(settings, normalized, renderFamilyInviteEmail({ inviterName, familyName, url: inviteUrl }));
+      emailSent = true;
+    } catch (mailErr) {
+      c.get('log').error('family invitation email not sent', { event: 'email_family_invite_failed', inviteId, err: mailErr });
+    }
+  }
+
   return c.json(
     {
-      message: 'Invitation created — share the link with your family member',
+      message: emailSent
+        ? `Invitation sent to ${normalized}`
+        : 'Invitation created — share the link with your family member',
+      emailSent,
+      inviteUrl,
       invitation: { id: inviteId, email: normalized, token, status: 'pending', familyId },
     },
     201,

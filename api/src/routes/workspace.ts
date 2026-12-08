@@ -13,6 +13,7 @@ import { z } from 'zod';
 import { NAMESPACE_HOUSEHOLD_ID } from '../db-core';
 import type { SqliteFacade } from '../db-core';
 import { ensureRegistry } from '../namespaces';
+import { isPlatformAdmin } from '../authz';
 import type { AuthEnv } from '../auth';
 import {
   DEFAULT_LIST_COLUMNS,
@@ -106,6 +107,7 @@ workspaceRoutes.get('/bootstrap', async (c) => {
     args: [userId],
   });
   const user = (userRes.rows[0] as any) ?? null;
+  const admin = await isPlatformAdmin(userId);
 
   const registry = await ensureRegistry();
   const famRes = await registry.execute({
@@ -217,7 +219,7 @@ workspaceRoutes.get('/bootstrap', async (c) => {
 
   return c.json({
     user: user
-      ? { id: user.id, email: user.email, firstName: user.first_name, lastName: user.last_name }
+      ? { id: user.id, email: user.email, firstName: user.first_name, lastName: user.last_name, isPlatformAdmin: admin }
       : null,
     family: fam ? { id: fam.family_id, name: fam.name, code: fam.family_code } : { id: familyId },
     members,

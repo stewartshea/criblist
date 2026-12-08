@@ -10,11 +10,13 @@ import { requireAuth, jwtSecret, PUBLIC_AUTH_PATHS, type AuthEnv } from './auth'
 import { getDataDir, getMasterKeyHex } from './db-core';
 import { closeAllClients, ensureRegistry } from './namespaces';
 import { bootstrapAdmin } from './authz';
+import { seedSmtpFromEnv } from './mail';
 import { log } from './logger';
 import { onError, onNotFound, requestLogger } from './request-log';
 
 import { authRoutes } from './routes/auth';
 import { familyRoutes } from './routes/families';
+import { settingsRoutes } from './routes/settings';
 import { workspaceRoutes } from './routes/workspace';
 import mcpRoutes from './routes/mcp';
 import { createMcpEndpoint } from './mcp/handler';
@@ -47,6 +49,8 @@ app.route('/api/v1/auth', authRoutes);
 app.route('/api/v1/families', familyRoutes);
 // Agent access token management (personal MCP tokens), under the JWT guard.
 app.route('/api/v1/mcp', mcpRoutes);
+// Platform-admin instance settings + read-only system/registry views.
+app.route('/api/v1/settings', settingsRoutes);
 // workspaceRoutes owns /api/v1/bootstrap, /projects, /lists, /columns, /tasks,
 // /subtasks. Mounted last so the more specific groups above win.
 app.route('/api/v1', workspaceRoutes);
@@ -97,6 +101,8 @@ if (process.env.NODE_ENV !== 'test') {
   void (async () => {
     try {
       await ensureRegistry();
+      // Seed SMTP settings from the environment the first time (no-op once set).
+      await seedSmtpFromEnv();
       await bootstrapAdmin();
     } catch (error) {
       log.error('registry database could not be opened — exiting', {

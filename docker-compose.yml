@@ -16,6 +16,16 @@ services:
       - PORT=${PORT:-3010}
       - ADMIN_EMAIL=${ADMIN_EMAIL:-}
       - SIGNUP_ENABLED=${SIGNUP_ENABLED:-}
+      # Public origin used in emailed links (verify / password reset / invites).
+      - PUBLIC_URL=${PUBLIC_URL:-}
+      - FRONTEND_URL=${FRONTEND_URL:-http://localhost:3011}
+      # Optional outbound email. These seed app_settings on first boot; once a
+      # value is saved from the Admin panel it wins, and the env var is ignored.
+      - SMTP_HOST=${SMTP_HOST:-}
+      - SMTP_PORT=${SMTP_PORT:-}
+      - SMTP_USER=${SMTP_USER:-}
+      - SMTP_PASS=${SMTP_PASS:-}
+      - SMTP_FROM=${SMTP_FROM:-}
       # Optional CribTracker bridge (low stock / due maintenance -> CribList tasks).
       - CRIBLIST_BRIDGE_SECRET=${CRIBLIST_BRIDGE_SECRET:-}
     volumes:

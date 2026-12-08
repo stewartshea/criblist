@@ -125,12 +125,15 @@ export interface AuthUser {
 	firstName: string;
 	lastName: string;
 	emailVerified?: boolean;
+	isPlatformAdmin?: boolean;
 }
 
 export interface AuthResponse {
 	message?: string;
+	/** Absent when the account must verify its email before signing in. */
 	token: string;
 	user: AuthUser;
+	requiresEmailVerification?: boolean;
 }
 
 export interface MeResponse {
@@ -139,11 +142,22 @@ export interface MeResponse {
 }
 
 export const authAPI = {
-	register: (body: { email: string; password: string; firstName: string; lastName: string }) =>
-		api.post<AuthResponse>('/auth/register', body).then((r) => r.data),
+	register: (body: {
+		email: string;
+		password: string;
+		firstName: string;
+		lastName: string;
+		next?: string;
+	}) => api.post<AuthResponse>('/auth/register', body).then((r) => r.data),
 	login: (body: { email: string; password: string }) =>
 		api.post<AuthResponse>('/auth/login', body).then((r) => r.data),
-	me: () => api.get<MeResponse>('/auth/me').then((r) => r.data)
+	me: () => api.get<MeResponse>('/auth/me').then((r) => r.data),
+	verifyEmail: (token: string) =>
+		api.get<{ message: string }>('/auth/verify-email', { params: { token } }).then((r) => r.data),
+	forgotPassword: (email: string) =>
+		api.post<{ message: string }>('/auth/forgot-password', { email }).then((r) => r.data),
+	resetPassword: (token: string, password: string) =>
+		api.post<{ message: string }>('/auth/reset-password', { token, password }).then((r) => r.data)
 };
 
 // ---------------------------------------------------------------------------
@@ -188,6 +202,15 @@ export interface Invitation {
 	acceptedAt?: string | null;
 }
 
+export interface InviteResponse {
+	message: string;
+	/** Whether the invitation was delivered by email (SMTP configured) or is link-only. */
+	emailSent: boolean;
+	/** The /join URL, always returned so the inviter can share it directly. */
+	inviteUrl: string;
+	invitation: Invitation;
+}
+
 export const familiesAPI = {
 	get: () =>
 		api
@@ -195,9 +218,7 @@ export const familiesAPI = {
 			.then((r) => r.data.family),
 	members: () => api.get<{ members: Member[] }>('/families/members').then((r) => r.data.members),
 	invite: (email: string) =>
-		api
-			.post<{ message: string; invitation: Invitation }>('/families/invitations', { email })
-			.then((r) => r.data),
+		api.post<InviteResponse>('/families/invitations', { email }).then((r) => r.data),
 	invitations: () =>
 		api.get<{ invitations: Invitation[] }>('/families/invitations').then((r) => r.data.invitations),
 	revoke: (id: number) => api.delete(`/families/invitations/${id}`).then((r) => r.data),
@@ -205,6 +226,129 @@ export const familiesAPI = {
 		api
 			.post<{ message: string; familyId: string; token: string }>('/families/join', { familyId, token })
 			.then((r) => r.data)
+};
+
+// ---------------------------------------------------------------------------
+// Platform admin — instance settings, system overview, and the registry view
+// ---------------------------------------------------------------------------
+
+export interface AppSettings {
+	signupEnabled: boolean;
+	/** True when SIGNUP_ENABLED pins the setting, locking the Admin toggle. */
+	signupEnvLocked: boolean;
+	signupDbValue: boolean;
+	emailVerification: boolean;
+	smtpHost: string | null;
+	smtpPort: number | null;
+	smtpUser: string | null;
+	smtpFrom: string | null;
+	smtpConfigured: boolean;
+}
+
+export interface AppSettingsUpdate {
+	signupEnabled?: boolean;
+	emailVerification?: boolean;
+	smtpHost?: string | null;
+	smtpPort?: number | null;
+	smtpUser?: string | null;
+	smtpPass?: string | null;
+	smtpFrom?: string | null;
+}
+
+export type ComponentStatus = 'ok' | 'warn' | 'down';
+
+export interface OverviewMetric {
+	label: string;
+	value: string;
+}
+
+export interface OverviewComponent {
+	key: string;
+	name: string;
+	status: ComponentStatus;
+	summary: string;
+	usagePct: number | null;
+	metrics: OverviewMetric[];
+}
+
+export interface SystemOverview {
+	generatedAt: string;
+	instance: {
+		node: string;
+		platform: string;
+		pid: number;
+		uptimeSeconds: number;
+		hostname: string;
+		dataDir: string;
+		memoryRssBytes: number;
+		memoryHeapUsedBytes: number;
+		loadAverage: number | null;
+	};
+	rollup: {
+		families: number;
+		activeFamilies: number;
+		orphanedFamilies: number;
+		accounts: number;
+		platformAdmins: number;
+		mcpTokens: number;
+		familyDbFiles: number;
+		familyDbBytes: number;
+		familyDbWalBytes: number;
+		registryBytes: number;
+		diskFreeBytes: number | null;
+		diskTotalBytes: number | null;
+	};
+	components: OverviewComponent[];
+}
+
+export interface RegistryFamilyRow {
+	familyId: string;
+	name: string;
+	familyCode: string | null;
+	status: string;
+	accountCount: number;
+	createdAt: string;
+	updatedAt: string;
+}
+
+export interface RegistryUserRow {
+	email: string;
+	familyId: string;
+	userId: string;
+	role: string;
+	isPlatformAdmin: boolean;
+	lastLoginAt: string | null;
+	mcpTokenCount: number;
+	createdAt: string;
+	updatedAt: string;
+}
+
+export interface RegistrySettingsView {
+	signupEnabled: boolean;
+	signupEnvLocked: boolean;
+	emailVerification: boolean;
+	smtpHost: string | null;
+	smtpPort: number | null;
+	smtpFrom: string | null;
+	smtpUserSet: boolean;
+	smtpPassSet: boolean;
+	smtpConfigured: boolean;
+	updatedAt: string;
+}
+
+export interface RegistryView {
+	families: RegistryFamilyRow[];
+	users: RegistryUserRow[];
+	settings: RegistrySettingsView;
+}
+
+export const settingsAPI = {
+	get: () => api.get<{ settings: AppSettings }>('/settings').then((r) => r.data.settings),
+	update: (body: AppSettingsUpdate) =>
+		api.put<{ message: string; settings: AppSettings }>('/settings', body).then((r) => r.data),
+	test: () => api.post<{ message: string }>('/settings/test').then((r) => r.data),
+	overview: () => api.get<{ overview: SystemOverview }>('/settings/overview').then((r) => r.data.overview),
+	registry: () => api.get<{ registry: RegistryView }>('/settings/registry').then((r) => r.data.registry)
 };
 
 // ---------------------------------------------------------------------------

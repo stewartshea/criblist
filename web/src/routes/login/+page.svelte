@@ -6,15 +6,22 @@
 	import { authStore, authActions } from '$lib/stores/auth';
 	import MascotLogo from '$lib/components/MascotLogo.svelte';
 	import ThemePicker from '$lib/components/ThemePicker.svelte';
-	import { AlertCircle } from 'lucide-svelte';
+	import { AlertCircle, Check } from 'lucide-svelte';
 
-	let view: 'signin' | 'register' = 'signin';
+	let view: 'signin' | 'register' | 'forgot' = 'signin';
 	let email = '';
 	let password = '';
 	let firstName = '';
 	let lastName = '';
 	let error = '';
+	let notice = '';
 	let loading = false;
+
+	// Password reset state.
+	let resetEmail = '';
+	let resetRequestSent = false;
+	let pendingResetToken = '';
+	let resetNewPassword = '';
 
 	function fail(err: unknown, fallback: string) {
 		const e = err as { response?: { data?: { error?: string } } };
@@ -22,11 +29,13 @@
 	}
 
 	/** Only same-origin relative paths are honoured, to avoid open redirects. */
+	function safeNext(value: string | null): string | null {
+		return value && value.startsWith('/') && !value.startsWith('//') ? value : null;
+	}
+
 	function nextPath(): string {
 		if (!browser) return '/';
-		const raw = new URLSearchParams(window.location.search).get('next');
-		if (raw && raw.startsWith('/') && !raw.startsWith('//')) return raw;
-		return '/';
+		return safeNext(new URLSearchParams(window.location.search).get('next')) ?? '/';
 	}
 
 	async function handleLogin(event: SubmitEvent) {
@@ -47,13 +56,25 @@
 	async function handleRegister(event: SubmitEvent) {
 		event.preventDefault();
 		error = '';
+		notice = '';
 		if (!firstName.trim() || !lastName.trim()) {
 			error = 'First and last name are required.';
 			return;
 		}
 		loading = true;
 		try {
-			const res = await authAPI.register({ email, password, firstName, lastName });
+			const res = await authAPI.register({
+				email,
+				password,
+				firstName,
+				lastName,
+				next: browser ? safeNext(new URLSearchParams(window.location.search).get('next')) ?? undefined : undefined
+			});
+			if (res.requiresEmailVerification) {
+				notice = res.message || 'Check your email to verify your account, then sign in.';
+				view = 'signin';
+				return;
+			}
 			authActions.login(res.token, res.user);
 			await goto(nextPath());
 		} catch (err) {
@@ -63,9 +84,66 @@
 		}
 	}
 
-	onMount(() => {
+	async function sendResetRequest(event: SubmitEvent) {
+		event.preventDefault();
+		error = '';
+		notice = '';
+		loading = true;
+		try {
+			await authAPI.forgotPassword(resetEmail);
+			resetRequestSent = true;
+		} catch (err) {
+			fail(err, 'Failed to send reset link.');
+		} finally {
+			loading = false;
+		}
+	}
+
+	async function completeReset(event: SubmitEvent) {
+		event.preventDefault();
+		error = '';
+		loading = true;
+		try {
+			await authAPI.resetPassword(pendingResetToken, resetNewPassword);
+			pendingResetToken = '';
+			resetNewPassword = '';
+			notice = 'Password updated — you can now sign in.';
+			view = 'signin';
+		} catch (err) {
+			fail(err, 'Failed to reset password.');
+		} finally {
+			loading = false;
+		}
+	}
+
+	onMount(async () => {
 		if (!browser) return;
-		if ($authStore.isAuthenticated && !tokenExpired()) goto('/');
+		const params = new URLSearchParams(window.location.search);
+
+		// ?verify=… — an emailed link confirms the address, then the user signs in.
+		const verifyParam = params.get('verify');
+		if (verifyParam) {
+			try {
+				const res = await authAPI.verifyEmail(verifyParam);
+				notice = res.message || 'Email verified — you can now sign in.';
+			} catch (err) {
+				fail(err, 'Verification failed.');
+			}
+			if (window.history.replaceState) window.history.replaceState(null, '', window.location.pathname);
+		}
+
+		// ?reset=… — an emailed link opens the "choose a new password" form.
+		const resetParam = params.get('reset');
+		if (resetParam) {
+			pendingResetToken = resetParam;
+			view = 'forgot';
+			notice = 'Enter a new password to complete your password reset.';
+			if (window.history.replaceState) window.history.replaceState(null, '', window.location.pathname);
+		}
+
+		if ($authStore.isAuthenticated && !tokenExpired()) {
+			await goto(nextPath());
+		}
 	});
 
 	const field =
@@ -91,6 +169,12 @@
 				<span>{error}</span>
 			</div>
 		{/if}
+		{#if notice}
+			<div class="mb-5 flex items-start gap-2 rounded-xl border border-line-soft bg-surface2 px-4 py-3 text-sm text-ink-soft" role="status">
+				<Check size={16} class="mt-0.5 shrink-0 text-ok-text" aria-hidden="true" />
+				<span>{notice}</span>
+			</div>
+		{/if}
 
 		{#if view === 'signin'}
 			<h2 class="mb-5 text-center font-display text-2xl font-semibold text-ink">Sign in</h2>
@@ -111,13 +195,18 @@
 					{loading ? 'Signing in…' : 'Sign in'}
 				</button>
 			</form>
-			<div class="mt-6 border-t border-line-soft pt-4 text-center text-sm text-ink-soft">
+			<div class="mt-4 text-center">
+				<button type="button" class="min-h-[44px] text-sm font-medium text-ink-soft hover:text-ink" on:click={() => (view = 'forgot', error = '', notice = '')}>
+					Forgot password?
+				</button>
+			</div>
+			<div class="mt-2 border-t border-line-soft pt-4 text-center text-sm text-ink-soft">
 				No account yet?
-				<button type="button" class="min-h-[44px] font-semibold text-accent hover:underline" on:click={() => (view = 'register', error = '')}>
+				<button type="button" class="min-h-[44px] font-semibold text-accent hover:underline" on:click={() => (view = 'register', error = '', notice = '')}>
 					Create one
 				</button>
 			</div>
-		{:else}
+		{:else if view === 'register'}
 			<h2 class="mb-5 text-center font-display text-2xl font-semibold text-ink">Create your account</h2>
 			<form class="space-y-4" on:submit={handleRegister}>
 				<div class="grid grid-cols-2 gap-3">
@@ -148,8 +237,53 @@
 			</form>
 			<div class="mt-6 border-t border-line-soft pt-4 text-center text-sm text-ink-soft">
 				Already have an account?
-				<button type="button" class="min-h-[44px] font-semibold text-accent hover:underline" on:click={() => (view = 'signin', error = '')}>
+				<button type="button" class="min-h-[44px] font-semibold text-accent hover:underline" on:click={() => (view = 'signin', error = '', notice = '')}>
 					Sign in
+				</button>
+			</div>
+		{:else}
+			<h2 class="mb-5 text-center font-display text-2xl font-semibold text-ink">Reset password</h2>
+			{#if pendingResetToken}
+				<p class="mb-4 text-center text-sm text-ink-soft">Choose a new password for your account.</p>
+				<form class="space-y-4" on:submit={completeReset}>
+					<div>
+						<label class={label} for="reset-new">New password</label>
+						<input id="reset-new" type="password" class={field} bind:value={resetNewPassword} required minlength="6" autocomplete="new-password" placeholder="At least 6 characters" />
+					</div>
+					<button
+						type="submit"
+						class="mt-2 h-11 w-full rounded-xl bg-primary font-semibold text-on-primary hover:bg-primary-hover disabled:opacity-50"
+						disabled={loading}
+					>
+						{loading ? 'Updating…' : 'Update password'}
+					</button>
+				</form>
+			{:else}
+				<p class="mb-4 text-center text-sm text-ink-soft">Enter your email and we&rsquo;ll send a password reset link.</p>
+				<form class="space-y-4" on:submit={sendResetRequest}>
+					<div>
+						<label class={label} for="reset-email">Email</label>
+						<input id="reset-email" type="email" class={field} bind:value={resetEmail} required autocomplete="email" placeholder="you@example.com" />
+					</div>
+					<button
+						type="submit"
+						class="mt-2 h-11 w-full rounded-xl bg-primary font-semibold text-on-primary hover:bg-primary-hover disabled:opacity-50"
+						disabled={loading}
+					>
+						{loading ? 'Sending…' : 'Send reset link'}
+					</button>
+					{#if resetRequestSent}
+						<p class="text-center text-sm text-ink-soft">If that email exists, a reset link has been sent.</p>
+					{/if}
+				</form>
+			{/if}
+			<div class="mt-6 border-t border-line-soft pt-4 text-center text-sm text-ink-soft">
+				<button
+					type="button"
+					class="min-h-[44px] font-semibold text-accent hover:underline"
+					on:click={() => (view = 'signin', resetRequestSent = false, error = '', notice = '')}
+				>
+					Back to sign in
 				</button>
 			</div>
 		{/if}
