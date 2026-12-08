@@ -1,0 +1,76 @@
+# Dependencies
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Environment variables
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+
+# Runtime data
+pids
+*.pid
+*.seed
+*.pid.lock
+
+# Debug
+debug.log
+*.log
+
+# Coverage directory used by tools like istanbul
+coverage/
+*.lcov
+
+# Temporary folders
+tmp/
+temp/
+
+# OS generated files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Docker
+.docker/
+
+# Build outputs
+dist/
+build/
+.nuxt/
+.svelte-kit/
+
+# Database
+*.db
+*.db-journal
+
+#agent-history
+.omo
+# Local SQLite data (persisted via compose ./data bind mount)
+data/
+!/api/src/data/
+
+# QA harness output (Playwright MCP + OpenChamber screenshots)
+.playwright-mcp/
+.openchamber/
+
+# Playwright e2e suite output (web/playwright.config.ts)
+test-results/
+playwright-report/
+
+# Rendered per-PR preview overlays (scripts/preview.mjs)
+deploy/kubernetes/preview/.render/

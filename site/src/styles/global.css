@@ -1,0 +1,445 @@
+/* Self-hosted brand fonts: Plus Jakarta Sans for warm, grown-up display
+   headings and Inter for crisp body text. Self-hosted rather than fetched
+   from a CDN: CribList is a privacy-first tool and its docs should not
+   phone a third party. */
+@import '@fontsource/inter/400.css';
+@import '@fontsource/inter/500.css';
+@import '@fontsource/inter/600.css';
+@import '@fontsource/inter/700.css';
+@import '@fontsource/plus-jakarta-sans/500.css';
+@import '@fontsource/plus-jakarta-sans/600.css';
+@import '@fontsource/plus-jakarta-sans/700.css';
+
+/*
+ * CribList brand tokens, derived from the app's default `crib` palette
+ * (`web/src/app.css`) and the mascot mark so the docs never drift from the app.
+ *
+ *   ink      #241B18   primary   #1F5E56 (Crib Teal)
+ *   page     #F4EFE6   gold      #F4C152 (Warm Sun Gold)
+ *   surface  #FFFDF9   coral     #E76F51 (Roof Coral)
+ *   teal     #2F8F83 (the mark's check-seal green)
+ */
+
+:root {
+	--ct-ink: #241b18;
+	--ct-ink-soft: #6e5b52;
+	--ct-page: #f4efe6;
+	--ct-surface: #fffdf9;
+	--ct-primary: #1f5e56;
+	--ct-primary-hover: #174a44;
+	--ct-accent: #1f5e56;
+	--ct-gold: #f4c152;
+	--ct-teal: #2f8f83;
+	--ct-accent-soft: #faf0d7;
+	--ct-line: #ccbfae;
+	--ct-line-soft: #e4dacb;
+	--ct-link: #1f5e56;
+	--ct-link-hover: #174a44;
+	--ct-alert: #e76f51; /* roof coral: irreversible-action callouts */
+
+	--ct-card: var(--ct-surface);
+	--ct-card-shadow: 0 4px 14px rgb(36 27 24 / 0.055), 0 1px 2px rgb(36 27 24 / 0.035);
+	--ct-card-radius: 1rem;
+
+	/* Starlight font slots: Inter for body, Plus Jakarta Sans for display headings. */
+	--sl-font: 'Inter', ui-sans-serif, system-ui, sans-serif;
+	--ct-font-display: 'Plus Jakarta Sans', 'Inter', ui-sans-serif, system-ui, sans-serif;
+	--sl-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+	--sl-content-width: 52rem;
+	--sl-line-height: 1.7;
+}
+
+/* ---------------------------------------------------------------- dark --- */
+
+:root,
+[data-theme='dark'] {
+	color-scheme: dark;
+
+	--sl-color-black: #1b1716; /* page: deep warm espresso */
+	--sl-color-white: #faf5ed; /* anti-page: warm cream */
+	--sl-color-gray-1: #faf5ed; /* body & headings */
+	--sl-color-gray-2: #d6c8be;
+	--sl-color-gray-3: #a8968b;
+	--sl-color-gray-4: #6e5e55;
+	--sl-color-gray-5: #3e3430;
+	--sl-color-gray-6: #25201e; /* nav + sidebar */
+
+	--sl-color-accent-high: #f4c152; /* warm sun gold */
+	--sl-color-accent: #52b8aa; /* bright crib teal */
+	--sl-color-accent-low: #17453f; /* midnight teal fill */
+
+	--ct-card: #25201e;
+	--ct-card-shadow: 0 4px 16px rgb(0 0 0 / 0.32), 0 1px 2px rgb(0 0 0 / 0.25);
+	--ct-ink: #faf5ed;
+	--ct-ink-soft: #c2b3a9;
+	--ct-page: #1b1716;
+	--ct-surface: #25201e;
+	--ct-primary: #17453f;
+	--ct-primary-hover: #1e5850;
+	--ct-accent: #f4c152;
+	--ct-teal: #52b8aa;
+	--ct-accent-soft: #3a3019;
+	--ct-line: #6e5e55;
+	--ct-line-soft: #3e3430;
+	--ct-link: #52b8aa;
+	--ct-link-hover: #f4c152;
+	--ct-alert: #f08a73;
+}
+
+/* --------------------------------------------------------------- light --- */
+
+[data-theme='light'] {
+	color-scheme: light;
+
+	--sl-color-black: #f4efe6; /* page = warm sand */
+	--sl-color-white: #241b18; /* anti-page = espresso ink */
+	--sl-color-gray-1: #241b18; /* headings */
+	--sl-color-gray-2: #4f4039; /* body text */
+	--sl-color-gray-3: #7d695f;
+	--sl-color-gray-4: #b5a395;
+	--sl-color-gray-5: #e4dacb;
+	--sl-color-gray-6: #ece5d8; /* nav + sidebar */
+
+	--sl-color-accent-high: #1f5e56; /* crib teal: ~7.5:1 on warm sand */
+	--sl-color-accent: #1f5e56;
+	--sl-color-accent-low: #faf0d7; /* warm sunbeam soft fill */
+
+	--ct-card: #fffdf9;
+	--ct-accent: #1f5e56;
+	--ct-teal: #2f8f83;
+	--ct-link: #1f5e56;
+	--ct-link-hover: #174a44;
+}
+
+/* --------------------------------------------------------- brand type --- */
+
+/* Plus Jakarta Sans display voice for headings and brand chrome, matching the app. */
+h1,
+h2,
+h3,
+h4,
+h5,
+h6,
+.sl-markdown-content h1,
+.sl-markdown-content h2,
+.sl-markdown-content h3,
+.card .title,
+.hero .tagline {
+	font-family: var(--ct-font-display);
+	font-weight: 700;
+	letter-spacing: -0.02em;
+}
+
+.site-title,
+.sidebar-title {
+	font-family: var(--ct-font-display);
+	font-weight: 700;
+	letter-spacing: -0.02em;
+}
+
+/* Sun-gold hairline under the H1, echoing the mark's star accent. */
+.sl-markdown-content > h1:first-child {
+	position: relative;
+	padding-bottom: 0.5rem;
+}
+
+.sl-markdown-content > h1:first-child::after {
+	content: '';
+	position: absolute;
+	inset-inline-start: 0;
+	bottom: 0;
+	width: 3.5rem;
+	height: 3px;
+	background: var(--ct-gold);
+	border-radius: 999px;
+}
+
+/* ------------------------------------------------------------- pieces --- */
+
+/* Blockquote / aside: warm, not blue. */
+.sl-markdown-content blockquote {
+	border-inline-start: 3px solid var(--ct-accent);
+	background: var(--ct-accent-soft);
+	color: var(--sl-color-gray-1);
+}
+
+/* Inline code sits on a warm surface with an accent ink, matching the client. */
+.sl-markdown-content :not(pre) > code {
+	background: var(--sl-color-gray-6);
+	color: var(--sl-color-accent-high);
+	border: 1px solid var(--sl-color-gray-5);
+}
+
+/* Tables: a hairline grid instead of Starlight's heavy zebra. */
+.sl-markdown-content table {
+	border: 1px solid var(--sl-color-gray-5);
+}
+
+.sl-markdown-content th {
+	background: var(--sl-color-gray-6);
+}
+
+/* Cards used by both the docs and the marketing pages. */
+.ct-card {
+	background: var(--ct-card);
+	border: 1px solid var(--sl-color-gray-5);
+	border-radius: var(--ct-card-radius);
+	box-shadow: var(--ct-card-shadow);
+	padding: 1.1rem 1.35rem;
+}
+
+/* Gold top rule marks the sections that answer a direct question. */
+.ct-card--edge {
+	border-top: 3px solid var(--ct-gold);
+}
+
+/* Coral-red left rule marks the actions that cannot be undone. */
+.ct-card--alert {
+	border-inline-start: 3px solid var(--ct-alert);
+}
+
+/* Side-by-side comparison cards. `auto-fit` with a minmax floor collapses to
+   a single column on its own once the columns would be too narrow to read, so
+   there is no breakpoint to keep in sync. */
+.ct-options {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
+	gap: 1rem;
+	margin: 1.5rem 0;
+}
+
+.ct-option {
+	display: flex;
+	flex-direction: column;
+	background: var(--ct-card);
+	border: 1px solid var(--sl-color-gray-5);
+	border-top: 3px solid var(--ct-gold);
+	border-radius: var(--ct-card-radius);
+	box-shadow: var(--ct-card-shadow);
+	padding: 1.1rem 1.35rem;
+}
+
+.ct-option h3 {
+	margin-top: 0;
+	font-size: 1.15rem;
+}
+
+/* Pins each card's link to the bottom so the CTAs line up. */
+.ct-option > p:last-child {
+	margin-top: auto;
+	margin-bottom: 0;
+	padding-top: 0.75rem;
+}
+
+.ct-option-tag {
+	font-family: var(--sl-font);
+	font-size: 0.72rem;
+	font-weight: 600;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	color: var(--ct-link);
+	border: 1px solid currentColor;
+	border-radius: 999px;
+	padding: 0.15rem 0.55rem;
+	margin-left: 0.5rem;
+	vertical-align: middle;
+	white-space: nowrap;
+}
+
+/* ------------------------------------------------------ landing page --- */
+
+/* The landing page opens on a bare, centered tagline — no title, no buttons.
+   The feature grid below it does the product's heavy lifting. */
+[data-has-hero] .content-panel:first-of-type {
+	padding-block: 1rem 0.25rem;
+	border-bottom: 0;
+}
+
+[data-has-hero] .content-panel + .content-panel {
+	padding-top: 0.25rem;
+}
+
+.hero {
+	padding-block: 0.75rem 0.25rem;
+	text-align: center;
+}
+
+.ct-hero-mascot {
+	display: flex;
+	justify-content: center;
+	margin: 0.25rem auto 0.75rem;
+}
+
+.ct-hero-mascot img {
+	width: min(260px, 62vw);
+	height: auto;
+	display: block;
+}
+
+.hero .tagline {
+	margin: 0;
+	max-width: 44rem;
+	margin-inline: auto;
+	font-size: clamp(1.4rem, 3vw, 2rem);
+	font-weight: 600;
+	letter-spacing: -0.01em;
+	color: var(--sl-color-gray-1);
+}
+
+/* A compact centered badge plus a one-liner, right under the hero tagline. */
+.ct-webapp {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	flex-wrap: wrap;
+	gap: 0.5rem 0.75rem;
+	margin: 0.25rem auto 0;
+	max-width: 44rem;
+	font-size: 0.92rem;
+	color: var(--sl-color-gray-2);
+}
+
+.ct-webapp__badge {
+	font-family: var(--sl-font);
+	font-size: 0.7rem;
+	font-weight: 700;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	color: var(--ct-accent);
+	border: 1px solid var(--ct-accent);
+	border-radius: 999px;
+	padding: 0.15rem 0.6rem;
+	white-space: nowrap;
+}
+
+/* A tidy feature grid: three columns on desktop, one on phones, with no
+   breakpoint bookkeeping — `auto-fit` and a minmax floor do it. */
+.ct-features {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+	gap: 1rem;
+	margin: 1.25rem 0 1.75rem;
+}
+
+.ct-feature {
+	background: var(--ct-card);
+	border: 1px solid var(--sl-color-gray-5);
+	border-radius: var(--ct-card-radius);
+	box-shadow: var(--ct-card-shadow);
+	padding: 1rem 1.2rem;
+}
+
+.ct-feature h3 {
+	margin: 0 0 0.4rem;
+	font-size: 1.05rem;
+}
+
+.ct-feature p {
+	margin: 0;
+	font-size: 0.94rem;
+	line-height: 1.55;
+	color: var(--sl-color-gray-2);
+}
+
+/* ------------------------------------------------ release highlight --- */
+
+/* A newly shipped release card: sits under "What's new". */
+.ct-new {
+	display: flex;
+	gap: 1.5rem;
+	align-items: flex-start;
+	background: var(--ct-card);
+	border: 1px solid var(--sl-color-gray-5);
+	border-inline-start: 3px solid var(--ct-accent);
+	border-radius: var(--ct-card-radius);
+	box-shadow: var(--ct-card-shadow);
+	padding: 1.35rem 1.6rem;
+	margin: 1rem 0 1.5rem;
+}
+
+.ct-new__body {
+	display: flex;
+	flex-direction: column;
+	gap: 0.55rem;
+	width: 100%;
+}
+
+.ct-new__top {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.5rem 0.65rem;
+}
+
+.ct-new__chip {
+	align-self: flex-start;
+	font-family: var(--sl-font);
+	font-size: 0.72rem;
+	font-weight: 700;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	color: var(--ct-accent);
+	border: 1px solid currentColor;
+	border-radius: 999px;
+	padding: 0.15rem 0.6rem;
+	white-space: nowrap;
+}
+
+.ct-new h3 {
+	margin: 0;
+	font-size: 1.25rem;
+	font-weight: 600;
+	letter-spacing: -0.02em;
+	color: var(--sl-color-gray-1);
+}
+
+.ct-new p {
+	margin: 0;
+	max-width: 42rem;
+	font-size: 0.96rem;
+	line-height: 1.6;
+	color: var(--sl-color-gray-2);
+}
+
+.ct-new__link {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.35rem 0.5rem;
+	margin-top: 0.2rem;
+	font-size: 0.9rem;
+}
+
+.ct-new__link a {
+	color: var(--ct-link);
+	font-weight: 500;
+	text-decoration: none;
+}
+
+.ct-new__link a:hover {
+	color: var(--ct-link-hover);
+	text-decoration: underline;
+}
+
+@media (max-width: 36rem) {
+	.ct-new {
+		flex-direction: column;
+		gap: 1rem;
+	}
+}
+
+/* Keyboard focus must stay obvious against the warm-white page. */
+:where(a, button, input, summary):focus-visible {
+	outline: 2px solid var(--sl-color-accent-high);
+	outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		animation-duration: 0.01ms !important;
+		transition-duration: 0.01ms !important;
+	}
+}

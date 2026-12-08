@@ -1,0 +1,97 @@
+name: Feature request
+description: Suggest a capability, a change, or a direction for CribList.
+title: "feat: "
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping shape CribList. The roadmap reflects what people
+        actually hit, so a concrete use case moves much further than a general
+        preference. Before you write, please:
+
+        - Search [existing issues](https://github.com/stewartshea/criblist/issues)
+          and [discussions](https://github.com/stewartshea/criblist/discussions).
+        - Check the [roadmap](https://stewartshea.github.io/criblist/project/roadmap/)
+          — it may already be planned, under "Deliberately not planned", or shipped.
+
+        This form follows the same four questions the roadmap uses, so the answer
+        drops straight into it.
+
+  - type: textarea
+    id: user-journey
+    attributes:
+      label: User journey
+      description: |
+        Tell the story as a person using CribList, start to finish. Who is the
+        person, what are they trying to do, and where does CribList get in the way
+        or stop short today?
+      placeholder: |
+        As a parent, I want to ... 
+        Today I have to ... 
+        It would be better if ...
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Which part of CribList would this live in?
+      options:
+        - Lists (Wunderlist view)
+        - Boards (Trello Kanban view)
+        - Smart Views (My Day / Starred / Inbox / Assigned / Upcoming)
+        - Private vs. Family Visibility
+        - Offline Outbox / Sync
+        - MCP Server
+        - API / SQLCipher
+        - Self-Hosting / Docker
+        - Themes & design system
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: subsystem
+    attributes:
+      label: Existing subsystem it leans on
+      description: |
+        Name the piece of CribList this would extend or reuse — for example the
+        smart views, the `TaskSheet` drawer, the board columns, labels, the theme
+        engine, the outbox, the `visibilityClause` predicate, or the MCP tool
+        surface. Leaning on something that exists is how features stay coherent
+        instead of becoming a second version of a thing.
+      placeholder: Extends the Starred smart view + the task sheet
+    validations:
+      required: true
+
+  - type: textarea
+    id: open-questions
+    attributes:
+      label: Open questions
+      description: |
+        What are you unsure about? Anything you want the maintainer to weigh in on
+        — scope, edge cases, how it interacts with Private vs. Family visibility,
+        mobile layout, or whether this is the right fix at all.
+    validations:
+      required: false
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: |
+        Any workaround you use today, or another approach you thought about and
+        set aside. Optional, but it often sharpens the request.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues and discussions and this is not a duplicate.
+          required: true

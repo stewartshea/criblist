@@ -1,0 +1,113 @@
+---
+import config from 'virtual:starlight/user-config';
+import { Icon } from '@astrojs/starlight/components';
+import { withBase, SIBLING_REPO_URL } from '../site.config';
+
+// The landing page is deliberately bare (no in-page links above the fold), so
+// the header is the reliable way to reach the documentation itself — point
+// "Docs" at the features page, the richest single survey of the product.
+const DOCS_URL = withBase('/features/');
+const WHATS_NEW_URL = `${withBase('/')}#whats-new`;
+
+const links = config.social || [];
+---
+
+{
+	links.length > 0 && (
+		<>
+			{links.map(({ label, href, icon }) => (
+				<a {href} rel="me" class="sl-flex">
+					<span class="sr-only">{label}</span>
+					{href.includes('ko-fi.com') ? (
+						<svg width="1em" height="1em" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+							<path d="M20 3H4v10c0 2.21 1.79 4 4 4h6c2.21 0 4-1.79 4-4v-3h2c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2Zm0 5h-2V5h2v3ZM4 19h16v2H4Z" />
+						</svg>
+					) : (
+						<Icon name={icon} />
+					)}
+				</a>
+			))}
+			<a class="header-whats-new" href={WHATS_NEW_URL}>
+				<span class="header-whats-new__dot" aria-hidden="true"></span>
+				What's new
+			</a>
+			<a class="header-docs" href={DOCS_URL}>
+				Docs
+			</a>
+			<a class="header-sibling" href={SIBLING_REPO_URL} rel="noopener">
+				CribTracker
+			</a>
+		</>
+	)
+}
+
+<style>
+	@layer starlight.core {
+		a {
+			color: var(--sl-color-text-accent);
+			padding: 0.5em;
+			margin: -0.5em;
+		}
+		a:hover {
+			color: var(--sl-color-white);
+		}
+
+		/* "What's new" and "Docs" text links in the header, before the sibling link. */
+		.header-whats-new,
+		.header-docs {
+			display: inline-flex;
+			align-items: center;
+			gap: 0.35rem;
+			margin: 0 0 0 0.35rem;
+			padding: 0.35rem 0.55rem;
+			font-size: 0.85rem;
+			font-weight: 600;
+			line-height: 1;
+			color: var(--sl-color-text-accent);
+			text-decoration: none;
+			white-space: nowrap;
+		}
+
+		.header-whats-new:hover,
+		.header-docs:hover {
+			color: var(--sl-color-white);
+		}
+
+		.header-whats-new__dot {
+			width: 0.42rem;
+			height: 0.42rem;
+			border-radius: 50%;
+			background: var(--ct-gold);
+			flex-shrink: 0;
+		}
+
+		/* Compact link out to CribTracker, the sibling app, in the header. */
+		.header-sibling {
+			display: inline-flex;
+			align-items: center;
+			margin: 0 0 0 0.5rem;
+			padding: 0.35rem 0.85rem;
+			border: 1px solid var(--sl-color-accent);
+			border-radius: 999px;
+			font-size: 0.85rem;
+			font-weight: 600;
+			line-height: 1;
+			color: var(--sl-color-accent);
+			text-decoration: none;
+			transition: background-color 150ms ease, color 150ms ease;
+			white-space: nowrap;
+		}
+
+		.header-sibling:hover {
+			background: var(--sl-color-accent);
+			color: var(--sl-color-accent-low);
+		}
+
+		/* On the narrowest phones the extra text link is noise; drop it. */
+		@media (max-width: 30rem) {
+			.header-sibling {
+				display: none;
+			}
+		}
+	}
+</style>

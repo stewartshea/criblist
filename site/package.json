@@ -1,0 +1,30 @@
+{
+  "name": "criblist-site",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Documentation and product site for CribList — a self-hosted lists and Kanban board app for home and family.",
+  "scripts": {
+    "dev": "./node_modules/.bin/astro dev",
+    "start": "./node_modules/.bin/astro dev",
+    "build": "./node_modules/.bin/astro build",
+    "preview": "./node_modules/.bin/astro preview",
+    "astro": "./node_modules/.bin/astro",
+    "check": "./node_modules/.bin/astro check",
+    "sync": "./node_modules/.bin/astro sync"
+  },
+  "dependencies": {
+    "@astrojs/markdown-satteri": "^0.4.2",
+    "@astrojs/mdx": "^8.0.2",
+    "@astrojs/sitemap": "^3.7.4",
+    "@astrojs/starlight": "^0.42.4",
+    "@fontsource/inter": "^5.3.0",
+    "@fontsource/plus-jakarta-sans": "^5.3.0",
+    "astro": "^7.3.5",
+    "sharp": "^0.34.4"
+  },
+  "devDependencies": {
+    "@astrojs/check": "^0.9.6",
+    "typescript": "^5.9.3"
+  }
+}

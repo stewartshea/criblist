@@ -1,0 +1,846 @@
+// routes/workspace.ts
+// Everything that makes up a workspace: the bootstrap snapshot the web app
+// loads on sign-in, plus CRUD for projects, lists, kanban columns, tasks and
+// subtasks.
+//
+// Privacy is enforced on every read and write with the same predicate:
+//   (visibility = 'family' OR owner_user_id = <userId>)
+// A family member never sees another member's private lists, projects or
+// tasks, but shares everything marked `family`.
+import { Hono } from 'hono';
+import { zValidator } from '@hono/zod-validator';
+import { z } from 'zod';
+import { NAMESPACE_HOUSEHOLD_ID } from '../db-core';
+import type { SqliteFacade } from '../db-core';
+import { ensureRegistry } from '../namespaces';
+import type { AuthEnv } from '../auth';
+import {
+  DEFAULT_LIST_COLUMNS,
+  DEFAULT_PROJECT_COLUMNS,
+  columnShape,
+  createList,
+  createProject,
+  createSubtask,
+  createTask,
+  isoNow,
+  listShape,
+  projectShape,
+  subtaskShape,
+  taskShape,
+} from '../workspace-core';
+
+const workspaceRoutes = new Hono<AuthEnv>();
+
+const VISIBILITY = z.enum(['private', 'family']);
+const PRIORITY = z.enum(['low', 'normal', 'high', 'urgent']);
+const VIEW = z.enum(['list', 'board']);
+
+const columnInputSchema = z.object({
+  title: z.string().min(1),
+  color: z.string().nullish(),
+  wipLimit: z.number().int().nullish(),
+  position: z.number().int().optional(),
+});
+
+// ---------------------------------------------------------------------------
+// Shared helpers
+// ---------------------------------------------------------------------------
+
+function visible(visibility: unknown, ownerUserId: unknown, userId: string): boolean {
+  return visibility === 'family' || ownerUserId === userId;
+}
+
+async function loadTask(db: SqliteFacade, id: number): Promise<any | null> {
+  const res = await db.execute({ sql: 'SELECT * FROM tasks WHERE id = ? LIMIT 1', args: [id] });
+  return res.rows[0] ?? null;
+}
+
+async function loadSubtask(db: SqliteFacade, id: number): Promise<any | null> {
+  const res = await db.execute({ sql: 'SELECT * FROM subtasks WHERE id = ? LIMIT 1', args: [id] });
+  return res.rows[0] ?? null;
+}
+
+async function subtasksFor(db: SqliteFacade, taskId: number): Promise<unknown[]> {
+  const res = await db.execute({
+    sql: 'SELECT * FROM subtasks WHERE task_id = ? ORDER BY position, id',
+    args: [taskId],
+  });
+  return res.rows.map((r) => subtaskShape(r));
+}
+
+async function fullTask(db: SqliteFacade, id: number): Promise<any | null> {
+  const row = await loadTask(db, id);
+  if (!row) return null;
+  return taskShape(row, await subtasksFor(db, id));
+}
+
+/** Resolve the column a task should move to when it is marked Done. */
+async function doneColumnId(db: SqliteFacade, task: any): Promise<number | null> {
+  if (task.project_id) {
+    const res = await db.execute({
+      sql: "SELECT id FROM board_columns WHERE project_id = ? AND lower(title) = 'done' ORDER BY position LIMIT 1",
+      args: [Number(task.project_id)],
+    });
+    if (res.rows[0]) return Number(res.rows[0].id);
+  }
+  if (task.list_id) {
+    const res = await db.execute({
+      sql: "SELECT id FROM board_columns WHERE list_id = ? AND lower(title) = 'done' ORDER BY position LIMIT 1",
+      args: [Number(task.list_id)],
+    });
+    if (res.rows[0]) return Number(res.rows[0].id);
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// GET /bootstrap — the whole visible workspace in one response
+// ---------------------------------------------------------------------------
+workspaceRoutes.get('/bootstrap', async (c) => {
+  const db = c.get('db');
+  const userId = c.get('userId');
+  const familyId = c.get('familyId');
+
+  const userRes = await db.execute({
+    sql: 'SELECT id, email, first_name, last_name FROM users WHERE id = ? LIMIT 1',
+    args: [userId],
+  });
+  const user = (userRes.rows[0] as any) ?? null;
+
+  const registry = await ensureRegistry();
+  const famRes = await registry.execute({
+    sql: 'SELECT family_id, name, family_code FROM families WHERE family_id = ? LIMIT 1',
+    args: [familyId],
+  });
+  const fam = (famRes.rows[0] as any) ?? null;
+
+  const memberRes = await db.execute({
+    sql: `SELECT fm.id, fm.name, fm.member_type, fm.email, fm.avatar, fm.color, fm.user_id, uh.role AS account_role
+          FROM family_members fm
+          LEFT JOIN user_households uh ON uh.user_id = fm.user_id AND uh.household_id = fm.household_id
+          WHERE fm.household_id = ?
+          ORDER BY fm.id`,
+    args: [NAMESPACE_HOUSEHOLD_ID],
+  });
+  const members = memberRes.rows.map((r: any) => ({
+    id: Number(r.id),
+    name: r.name,
+    memberType: r.member_type,
+    email: r.email ?? null,
+    avatar: r.avatar ?? null,
+    color: r.color ?? null,
+    userId: r.user_id ?? null,
+    role: r.account_role ?? (r.user_id ? 'member' : null),
+    hasAccount: Boolean(r.user_id),
+  }));
+
+  // Privacy: family-visible OR owned by me.
+  const projectRes = await db.execute({
+    sql: `SELECT * FROM projects WHERE (visibility = 'family' OR owner_user_id = ?)
+          ORDER BY position, id`,
+    args: [userId],
+  });
+  const listRes = await db.execute({
+    sql: `SELECT * FROM lists WHERE (visibility = 'family' OR owner_user_id = ?)
+          ORDER BY position, id`,
+    args: [userId],
+  });
+  const taskRes = await db.execute({
+    sql: `SELECT * FROM tasks WHERE (visibility = 'family' OR owner_user_id = ?)
+          ORDER BY position, id`,
+    args: [userId],
+  });
+
+  // Columns are visible when their parent list/project is visible.
+  const visibleListIds = new Set(listRes.rows.map((r: any) => Number(r.id)));
+  const visibleProjectIds = new Set(projectRes.rows.map((r: any) => Number(r.id)));
+  const allColumns = await db.execute({ sql: 'SELECT * FROM board_columns ORDER BY position, id', args: [] });
+  const columns = allColumns.rows
+    .filter((r: any) => {
+      const listId = r.list_id === null || r.list_id === undefined ? null : Number(r.list_id);
+      const projectId = r.project_id === null || r.project_id === undefined ? null : Number(r.project_id);
+      if (listId !== null) return visibleListIds.has(listId);
+      if (projectId !== null) return visibleProjectIds.has(projectId);
+      return false;
+    })
+    .map((r: any) => columnShape(r));
+
+  const columnsByList = new Map<number, any[]>();
+  const columnsByProject = new Map<number, any[]>();
+  for (const column of columns) {
+    if (column.listId !== null) {
+      const arr = columnsByList.get(column.listId) ?? [];
+      arr.push(column);
+      columnsByList.set(column.listId, arr);
+    }
+    if (column.projectId !== null) {
+      const arr = columnsByProject.get(column.projectId) ?? [];
+      arr.push(column);
+      columnsByProject.set(column.projectId, arr);
+    }
+  }
+
+  // Subtasks grouped per task, attached only to visible tasks.
+  const visibleTaskIds = new Set(taskRes.rows.map((r: any) => Number(r.id)));
+  const allSubtasks = await db.execute({ sql: 'SELECT * FROM subtasks ORDER BY position, id', args: [] });
+  const subtasksByTask = new Map<number, any[]>();
+  for (const row of allSubtasks.rows) {
+    const taskId = Number((row as any).task_id);
+    if (!visibleTaskIds.has(taskId)) continue;
+    const arr = subtasksByTask.get(taskId) ?? [];
+    arr.push(subtaskShape(row));
+    subtasksByTask.set(taskId, arr);
+  }
+
+  const tasks = taskRes.rows.map((r: any) => taskShape(r, subtasksByTask.get(Number(r.id)) ?? []));
+
+  const projects = projectRes.rows.map((r: any) => ({
+    ...projectShape(r),
+    columns: columnsByProject.get(Number(r.id)) ?? [],
+  }));
+  const lists = listRes.rows.map((r: any) => ({
+    ...listShape(r),
+    columns: columnsByList.get(Number(r.id)) ?? [],
+  }));
+
+  // Smart-list counts, derived from the visible task set.
+  const today = isoNow().slice(0, 10);
+  const openTasks = tasks.filter((t) => !t.completed);
+  const counts = {
+    inbox: openTasks.filter((t) => t.listId === null && t.projectId === null && t.ownerUserId === userId).length,
+    myDay: openTasks.filter((t) => t.myDayDate === today).length,
+    starred: openTasks.filter((t) => t.starred).length,
+    assignedToMe: openTasks.filter((t) => t.assignedToUserId === userId).length,
+    upcoming: openTasks.filter((t) => t.dueDate !== null && t.dueDate >= today).length,
+    completed: tasks.filter((t) => t.completed).length,
+  };
+
+  return c.json({
+    user: user
+      ? { id: user.id, email: user.email, firstName: user.first_name, lastName: user.last_name }
+      : null,
+    family: fam ? { id: fam.family_id, name: fam.name, code: fam.family_code } : { id: familyId },
+    members,
+    projects,
+    lists,
+    columns,
+    tasks,
+    counts,
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Projects
+// ---------------------------------------------------------------------------
+workspaceRoutes.post(
+  '/projects',
+  zValidator(
+    'json',
+    z.object({
+      title: z.string().min(1),
+      description: z.string().nullish(),
+      icon: z.string().nullish(),
+      color: z.string().nullish(),
+      visibility: VISIBILITY.optional(),
+      defaultView: VIEW.optional(),
+      position: z.number().int().optional(),
+      columns: z.array(columnInputSchema).nullish(),
+    }),
+  ),
+  async (c) => {
+    const db = c.get('db');
+    const userId = c.get('userId');
+    const body = c.req.valid('json');
+    const id = await createProject(db, {
+      title: body.title,
+      description: body.description ?? null,
+      icon: body.icon ?? null,
+      color: body.color ?? null,
+      visibility: body.visibility ?? 'family',
+      defaultView: body.defaultView ?? 'board',
+      ownerUserId: userId,
+      position: body.position ?? 0,
+      columns: body.columns ?? null,
+    });
+    const res = await db.execute({ sql: 'SELECT * FROM projects WHERE id = ?', args: [id] });
+    const cols = await db.execute({ sql: 'SELECT * FROM board_columns WHERE project_id = ? ORDER BY position, id', args: [id] });
+    return c.json(
+      { project: { ...projectShape(res.rows[0]), columns: cols.rows.map((r) => columnShape(r)) } },
+      201,
+    );
+  },
+);
+
+workspaceRoutes.patch(
+  '/projects/:id{[0-9]+}',
+  zValidator(
+    'json',
+    z.object({
+      title: z.string().min(1).optional(),
+      description: z.string().nullish(),
+      icon: z.string().nullish(),
+      color: z.string().nullish(),
+      visibility: VISIBILITY.optional(),
+      defaultView: VIEW.optional(),
+      archived: z.boolean().optional(),
+      position: z.number().int().optional(),
+    }),
+  ),
+  async (c) => {
+    const db = c.get('db');
+    const userId = c.get('userId');
+    const id = Number(c.req.param('id'));
+    const res = await db.execute({ sql: 'SELECT * FROM projects WHERE id = ? LIMIT 1', args: [id] });
+    const project = res.rows[0] as any;
+    if (!project) return c.json({ error: 'Project not found' }, 404);
+    if (!visible(project.visibility, project.owner_user_id, userId)) return c.json({ error: 'Project not found' }, 404);
+
+    const body = c.req.valid('json');
+    const sets: string[] = [];
+    const args: unknown[] = [];
+    const set = (col: string, value: unknown) => {
+      sets.push(`${col} = ?`);
+      args.push(value);
+    };
+    if (body.title !== undefined) set('title', body.title);
+    if (body.description !== undefined) set('description', body.description ?? null);
+    if (body.icon !== undefined) set('icon', body.icon ?? null);
+    if (body.color !== undefined) set('color', body.color ?? null);
+    if (body.visibility !== undefined) set('visibility', body.visibility);
+    if (body.defaultView !== undefined) set('default_view', body.defaultView);
+    if (body.position !== undefined) set('position', body.position);
+    if (body.archived !== undefined) set('archived_at', body.archived ? isoNow() : null);
+    set('updated_at', isoNow());
+    args.push(id);
+    await db.execute({ sql: `UPDATE projects SET ${sets.join(', ')} WHERE id = ?`, args });
+
+    const fresh = await db.execute({ sql: 'SELECT * FROM projects WHERE id = ?', args: [id] });
+    return c.json({ project: projectShape(fresh.rows[0]) });
+  },
+);
+
+workspaceRoutes.delete('/projects/:id{[0-9]+}', async (c) => {
+  const db = c.get('db');
+  const userId = c.get('userId');
+  const id = Number(c.req.param('id'));
+  const res = await db.execute({ sql: 'SELECT * FROM projects WHERE id = ? LIMIT 1', args: [id] });
+  const project = res.rows[0] as any;
+  if (!project) return c.json({ error: 'Project not found' }, 404);
+  if (!visible(project.visibility, project.owner_user_id, userId)) return c.json({ error: 'Project not found' }, 404);
+  await db.execute({ sql: 'DELETE FROM projects WHERE id = ?', args: [id] });
+  return c.json({ message: 'Project deleted' });
+});
+
+// ---------------------------------------------------------------------------
+// Lists
+// ---------------------------------------------------------------------------
+workspaceRoutes.post(
+  '/lists',
+  zValidator(
+    'json',
+    z.object({
+      title: z.string().min(1),
+      projectId: z.number().int().nullish(),
+      icon: z.string().nullish(),
+      color: z.string().nullish(),
+      visibility: VISIBILITY.optional(),
+      defaultView: VIEW.optional(),
+      position: z.number().int().optional(),
+      columns: z.array(columnInputSchema).nullish(),
+    }),
+  ),
+  async (c) => {
+    const db = c.get('db');
+    const userId = c.get('userId');
+    const body = c.req.valid('json');
+
+    let projectId: number | null = body.projectId ?? null;
+    let inheritedVisibility: 'private' | 'family' | null = null;
+    if (projectId !== null) {
+      const proj = await db.execute({ sql: 'SELECT * FROM projects WHERE id = ? LIMIT 1', args: [projectId] });
+      const project = proj.rows[0] as any;
+      if (!project || !visible(project.visibility, project.owner_user_id, userId)) {
+        return c.json({ error: 'Project not found' }, 404);
+      }
+      inheritedVisibility = project.visibility as 'private' | 'family';
+    }
+
+    const id = await createList(db, {
+      title: body.title,
+      projectId,
+      icon: body.icon ?? null,
+      color: body.color ?? null,
+      visibility: body.visibility ?? inheritedVisibility ?? 'family',
+      defaultView: body.defaultView ?? 'list',
+      ownerUserId: userId,
+      position: body.position ?? 0,
+      columns: body.columns ?? null,
+    });
+    const res = await db.execute({ sql: 'SELECT * FROM lists WHERE id = ?', args: [id] });
+    const cols = await db.execute({ sql: 'SELECT * FROM board_columns WHERE list_id = ? ORDER BY position, id', args: [id] });
+    return c.json({ list: { ...listShape(res.rows[0]), columns: cols.rows.map((r) => columnShape(r)) } }, 201);
+  },
+);
+
+workspaceRoutes.patch(
+  '/lists/:id{[0-9]+}',
+  zValidator(
+    'json',
+    z.object({
+      title: z.string().min(1).optional(),
+      icon: z.string().nullish(),
+      color: z.string().nullish(),
+      visibility: VISIBILITY.optional(),
+      defaultView: VIEW.optional(),
+      projectId: z.number().int().nullish(),
+      archived: z.boolean().optional(),
+      position: z.number().int().optional(),
+    }),
+  ),
+  async (c) => {
+    const db = c.get('db');
+    const userId = c.get('userId');
+    const id = Number(c.req.param('id'));
+    const res = await db.execute({ sql: 'SELECT * FROM lists WHERE id = ? LIMIT 1', args: [id] });
+    const list = res.rows[0] as any;
+    if (!list) return c.json({ error: 'List not found' }, 404);
+    if (!visible(list.visibility, list.owner_user_id, userId)) return c.json({ error: 'List not found' }, 404);
+
+    const body = c.req.valid('json');
+    const sets: string[] = [];
+    const args: unknown[] = [];
+    const set = (col: string, value: unknown) => {
+      sets.push(`${col} = ?`);
+      args.push(value);
+    };
+    if (body.title !== undefined) set('title', body.title);
+    if (body.icon !== undefined) set('icon', body.icon ?? null);
+    if (body.color !== undefined) set('color', body.color ?? null);
+    if (body.visibility !== undefined) set('visibility', body.visibility);
+    if (body.defaultView !== undefined) set('default_view', body.defaultView);
+    if (body.projectId !== undefined) set('project_id', body.projectId ?? null);
+    if (body.position !== undefined) set('position', body.position);
+    if (body.archived !== undefined) set('archived_at', body.archived ? isoNow() : null);
+    set('updated_at', isoNow());
+    args.push(id);
+    await db.execute({ sql: `UPDATE lists SET ${sets.join(', ')} WHERE id = ?`, args });
+
+    const fresh = await db.execute({ sql: 'SELECT * FROM lists WHERE id = ?', args: [id] });
+    return c.json({ list: listShape(fresh.rows[0]) });
+  },
+);
+
+workspaceRoutes.delete('/lists/:id{[0-9]+}', async (c) => {
+  const db = c.get('db');
+  const userId = c.get('userId');
+  const id = Number(c.req.param('id'));
+  const res = await db.execute({ sql: 'SELECT * FROM lists WHERE id = ? LIMIT 1', args: [id] });
+  const list = res.rows[0] as any;
+  if (!list) return c.json({ error: 'List not found' }, 404);
+  if (!visible(list.visibility, list.owner_user_id, userId)) return c.json({ error: 'List not found' }, 404);
+  await db.execute({ sql: 'DELETE FROM lists WHERE id = ?', args: [id] });
+  return c.json({ message: 'List deleted' });
+});
+
+// ---------------------------------------------------------------------------
+// Board columns
+// ---------------------------------------------------------------------------
+async function parentVisible(
+  db: SqliteFacade,
+  userId: string,
+  listId: number | null,
+  projectId: number | null,
+): Promise<boolean> {
+  if (listId !== null) {
+    const res = await db.execute({ sql: 'SELECT visibility, owner_user_id FROM lists WHERE id = ? LIMIT 1', args: [listId] });
+    const row = res.rows[0] as any;
+    return Boolean(row) && visible(row.visibility, row.owner_user_id, userId);
+  }
+  if (projectId !== null) {
+    const res = await db.execute({ sql: 'SELECT visibility, owner_user_id FROM projects WHERE id = ? LIMIT 1', args: [projectId] });
+    const row = res.rows[0] as any;
+    return Boolean(row) && visible(row.visibility, row.owner_user_id, userId);
+  }
+  return false;
+}
+
+workspaceRoutes.post(
+  '/columns',
+  zValidator(
+    'json',
+    z.object({
+      listId: z.number().int().nullish(),
+      projectId: z.number().int().nullish(),
+      title: z.string().min(1),
+      color: z.string().nullish(),
+      wipLimit: z.number().int().nullish(),
+      position: z.number().int().optional(),
+    }),
+  ),
+  async (c) => {
+    const db = c.get('db');
+    const userId = c.get('userId');
+    const body = c.req.valid('json');
+    const listId = body.listId ?? null;
+    const projectId = body.projectId ?? null;
+    if (listId === null && projectId === null) return c.json({ error: 'A column needs a listId or projectId' }, 400);
+    if (!(await parentVisible(db, userId, listId, projectId))) return c.json({ error: 'Parent not found' }, 404);
+
+    const res = await db.execute({
+      sql: `INSERT INTO board_columns (list_id, project_id, title, color, wip_limit, position, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      args: [listId, projectId, body.title, body.color ?? null, body.wipLimit ?? null, body.position ?? 0, isoNow()],
+    });
+    const fresh = await db.execute({ sql: 'SELECT * FROM board_columns WHERE id = ?', args: [res.lastInsertRowid] });
+    return c.json({ column: columnShape(fresh.rows[0]) }, 201);
+  },
+);
+
+workspaceRoutes.patch(
+  '/columns/:id{[0-9]+}',
+  zValidator(
+    'json',
+    z.object({
+      title: z.string().min(1).optional(),
+      color: z.string().nullish(),
+      wipLimit: z.number().int().nullish(),
+      position: z.number().int().optional(),
+    }),
+  ),
+  async (c) => {
+    const db = c.get('db');
+    const userId = c.get('userId');
+    const id = Number(c.req.param('id'));
+    const res = await db.execute({ sql: 'SELECT * FROM board_columns WHERE id = ? LIMIT 1', args: [id] });
+    const column = res.rows[0] as any;
+    if (!column) return c.json({ error: 'Column not found' }, 404);
+    const listId = column.list_id === null || column.list_id === undefined ? null : Number(column.list_id);
+    const projectId = column.project_id === null || column.project_id === undefined ? null : Number(column.project_id);
+    if (!(await parentVisible(db, userId, listId, projectId))) return c.json({ error: 'Column not found' }, 404);
+
+    const body = c.req.valid('json');
+    const sets: string[] = [];
+    const args: unknown[] = [];
+    const set = (col: string, value: unknown) => {
+      sets.push(`${col} = ?`);
+      args.push(value);
+    };
+    if (body.title !== undefined) set('title', body.title);
+    if (body.color !== undefined) set('color', body.color ?? null);
+    if (body.wipLimit !== undefined) set('wip_limit', body.wipLimit ?? null);
+    if (body.position !== undefined) set('position', body.position);
+    args.push(id);
+    if (sets.length > 0) {
+      await db.execute({ sql: `UPDATE board_columns SET ${sets.join(', ')} WHERE id = ?`, args });
+    }
+    const fresh = await db.execute({ sql: 'SELECT * FROM board_columns WHERE id = ?', args: [id] });
+    return c.json({ column: columnShape(fresh.rows[0]) });
+  },
+);
+
+workspaceRoutes.delete('/columns/:id{[0-9]+}', async (c) => {
+  const db = c.get('db');
+  const userId = c.get('userId');
+  const id = Number(c.req.param('id'));
+  const res = await db.execute({ sql: 'SELECT * FROM board_columns WHERE id = ? LIMIT 1', args: [id] });
+  const column = res.rows[0] as any;
+  if (!column) return c.json({ error: 'Column not found' }, 404);
+  const listId = column.list_id === null || column.list_id === undefined ? null : Number(column.list_id);
+  const projectId = column.project_id === null || column.project_id === undefined ? null : Number(column.project_id);
+  if (!(await parentVisible(db, userId, listId, projectId))) return c.json({ error: 'Column not found' }, 404);
+  await db.execute({ sql: 'DELETE FROM board_columns WHERE id = ?', args: [id] });
+  return c.json({ message: 'Column deleted' });
+});
+
+// ---------------------------------------------------------------------------
+// Tasks
+// ---------------------------------------------------------------------------
+async function resolveTaskParent(
+  db: SqliteFacade,
+  userId: string,
+  listId: number | null,
+  projectId: number | null,
+): Promise<{ ok: true; visibility: 'private' | 'family'; projectId: number | null } | { ok: false }> {
+  let inherited: 'private' | 'family' = 'private'; // Inbox defaults to private
+  let resolvedProject = projectId;
+
+  if (listId !== null) {
+    const res = await db.execute({ sql: 'SELECT visibility, owner_user_id, project_id FROM lists WHERE id = ? LIMIT 1', args: [listId] });
+    const list = res.rows[0] as any;
+    if (!list || !visible(list.visibility, list.owner_user_id, userId)) return { ok: false };
+    inherited = list.visibility as 'private' | 'family';
+    if (resolvedProject === null && list.project_id !== null && list.project_id !== undefined) {
+      resolvedProject = Number(list.project_id);
+    }
+  }
+  if (resolvedProject !== null) {
+    const res = await db.execute({ sql: 'SELECT visibility, owner_user_id FROM projects WHERE id = ? LIMIT 1', args: [resolvedProject] });
+    const project = res.rows[0] as any;
+    if (!project || !visible(project.visibility, project.owner_user_id, userId)) return { ok: false };
+    if (listId === null) inherited = project.visibility as 'private' | 'family';
+  }
+  return { ok: true, visibility: inherited, projectId: resolvedProject };
+}
+
+workspaceRoutes.post(
+  '/tasks',
+  zValidator(
+    'json',
+    z.object({
+      title: z.string().min(1),
+      listId: z.number().int().nullish(),
+      projectId: z.number().int().nullish(),
+      columnId: z.number().int().nullish(),
+      notes: z.string().nullish(),
+      visibility: VISIBILITY.optional(),
+      assignedToUserId: z.string().nullish(),
+      priority: PRIORITY.optional(),
+      starred: z.boolean().optional(),
+      myDayDate: z.string().nullish(),
+      dueDate: z.string().nullish(),
+      recurrenceRule: z.string().nullish(),
+      labels: z.array(z.string()).optional(),
+      position: z.number().int().optional(),
+    }),
+  ),
+  async (c) => {
+    const db = c.get('db');
+    const userId = c.get('userId');
+    const body = c.req.valid('json');
+    const listId = body.listId ?? null;
+    const projectId = body.projectId ?? null;
+
+    const parent = await resolveTaskParent(db, userId, listId, projectId);
+    if (!parent.ok) return c.json({ error: 'List or project not found' }, 404);
+
+    const id = await createTask(db, {
+      title: body.title,
+      listId,
+      projectId: parent.projectId,
+      columnId: body.columnId ?? null,
+      notes: body.notes ?? null,
+      visibility: body.visibility ?? parent.visibility,
+      ownerUserId: userId,
+      assignedToUserId: body.assignedToUserId ?? null,
+      priority: body.priority ?? 'normal',
+      starred: body.starred ?? false,
+      myDayDate: body.myDayDate ?? null,
+      dueDate: body.dueDate ?? null,
+      recurrenceRule: body.recurrenceRule ?? null,
+      labels: body.labels ?? [],
+      position: body.position ?? 0,
+    });
+    return c.json({ task: await fullTask(db, id) }, 201);
+  },
+);
+
+workspaceRoutes.patch(
+  '/tasks/:id{[0-9]+}',
+  zValidator(
+    'json',
+    z.object({
+      title: z.string().min(1).optional(),
+      notes: z.string().nullish(),
+      visibility: VISIBILITY.optional(),
+      assignedToUserId: z.string().nullish(),
+      priority: PRIORITY.optional(),
+      starred: z.boolean().optional(),
+      myDayDate: z.string().nullish(),
+      dueDate: z.string().nullish(),
+      recurrenceRule: z.string().nullish(),
+      labels: z.array(z.string()).optional(),
+      completed: z.boolean().optional(),
+      position: z.number().int().optional(),
+      listId: z.number().int().nullish(),
+      projectId: z.number().int().nullish(),
+      columnId: z.number().int().nullish(),
+    }),
+  ),
+  async (c) => {
+    const db = c.get('db');
+    const userId = c.get('userId');
+    const id = Number(c.req.param('id'));
+    const task = await loadTask(db, id);
+    if (!task) return c.json({ error: 'Task not found' }, 404);
+    if (!visible(task.visibility, task.owner_user_id, userId)) return c.json({ error: 'Task not found' }, 404);
+
+    const body = c.req.valid('json');
+    const sets: string[] = [];
+    const args: unknown[] = [];
+    const set = (col: string, value: unknown) => {
+      sets.push(`${col} = ?`);
+      args.push(value);
+    };
+
+    if (body.title !== undefined) set('title', body.title);
+    if (body.notes !== undefined) set('notes', body.notes ?? null);
+    if (body.visibility !== undefined) set('visibility', body.visibility);
+    if (body.assignedToUserId !== undefined) set('assigned_to_user_id', body.assignedToUserId ?? null);
+    if (body.priority !== undefined) set('priority', body.priority);
+    if (body.starred !== undefined) set('starred', body.starred ? 1 : 0);
+    if (body.myDayDate !== undefined) set('my_day_date', body.myDayDate ?? null);
+    if (body.dueDate !== undefined) set('due_date', body.dueDate ?? null);
+    if (body.recurrenceRule !== undefined) set('recurrence_rule', body.recurrenceRule ?? null);
+    if (body.labels !== undefined) set('labels_json', JSON.stringify(body.labels));
+    if (body.position !== undefined) set('position', body.position);
+
+    if (body.listId !== undefined) {
+      const listId = body.listId ?? null;
+      if (listId !== null) {
+        const res = await db.execute({ sql: 'SELECT visibility, owner_user_id FROM lists WHERE id = ? LIMIT 1', args: [listId] });
+        const list = res.rows[0] as any;
+        if (!list || !visible(list.visibility, list.owner_user_id, userId)) return c.json({ error: 'List not found' }, 404);
+      }
+      set('list_id', listId);
+    }
+    if (body.projectId !== undefined) {
+      const projectId = body.projectId ?? null;
+      if (projectId !== null) {
+        const res = await db.execute({ sql: 'SELECT visibility, owner_user_id FROM projects WHERE id = ? LIMIT 1', args: [projectId] });
+        const project = res.rows[0] as any;
+        if (!project || !visible(project.visibility, project.owner_user_id, userId)) return c.json({ error: 'Project not found' }, 404);
+      }
+      set('project_id', projectId);
+    }
+
+    // Column moves sync with the Done column.
+    let completedChange: boolean | undefined = body.completed;
+    if (body.columnId !== undefined) {
+      const columnId = body.columnId ?? null;
+      if (columnId !== null) {
+        const res = await db.execute({ sql: 'SELECT title FROM board_columns WHERE id = ? LIMIT 1', args: [columnId] });
+        const column = res.rows[0] as any;
+        if (!column) return c.json({ error: 'Column not found' }, 404);
+        const isDone = String(column.title).trim().toLowerCase() === 'done';
+        if (isDone) completedChange = true;
+        else if (completedChange === undefined && Number(task.completed) === 1 && completedChange !== false) {
+          // Moving out of Done clears completion unless explicitly overridden.
+          const prev = task.column_id === null || task.column_id === undefined ? null : Number(task.column_id);
+          if (prev !== null) {
+            const prevRes = await db.execute({ sql: 'SELECT title FROM board_columns WHERE id = ? LIMIT 1', args: [prev] });
+            if (String((prevRes.rows[0] as any)?.title ?? '').trim().toLowerCase() === 'done') completedChange = false;
+          }
+        }
+      }
+      set('column_id', columnId);
+    }
+
+    if (completedChange !== undefined) {
+      if (completedChange) {
+        set('completed', 1);
+        set('completed_at', isoNow());
+        set('completed_by_user_id', userId);
+      } else {
+        set('completed', 0);
+        set('completed_at', null);
+        set('completed_by_user_id', null);
+      }
+    }
+
+    set('updated_at', isoNow());
+    args.push(id);
+    await db.execute({ sql: `UPDATE tasks SET ${sets.join(', ')} WHERE id = ?`, args });
+
+    // When marked complete (and no explicit column given), move the card to the
+    // Done column of its board if one exists.
+    if (completedChange === true && body.columnId === undefined) {
+      const fresh = await loadTask(db, id);
+      const doneId = fresh ? await doneColumnId(db, fresh) : null;
+      if (doneId !== null) {
+        await db.execute({ sql: 'UPDATE tasks SET column_id = ?, updated_at = ? WHERE id = ?', args: [doneId, isoNow(), id] });
+      }
+    }
+
+    return c.json({ task: await fullTask(db, id) });
+  },
+);
+
+workspaceRoutes.delete('/tasks/:id{[0-9]+}', async (c) => {
+  const db = c.get('db');
+  const userId = c.get('userId');
+  const id = Number(c.req.param('id'));
+  const task = await loadTask(db, id);
+  if (!task) return c.json({ error: 'Task not found' }, 404);
+  if (!visible(task.visibility, task.owner_user_id, userId)) return c.json({ error: 'Task not found' }, 404);
+  await db.execute({ sql: 'DELETE FROM tasks WHERE id = ?', args: [id] });
+  return c.json({ message: 'Task deleted' });
+});
+
+// ---------------------------------------------------------------------------
+// Subtasks
+// ---------------------------------------------------------------------------
+workspaceRoutes.post(
+  '/tasks/:id{[0-9]+}/subtasks',
+  zValidator('json', z.object({ title: z.string().min(1), position: z.number().int().optional() })),
+  async (c) => {
+    const db = c.get('db');
+    const userId = c.get('userId');
+    const taskId = Number(c.req.param('id'));
+    const task = await loadTask(db, taskId);
+    if (!task) return c.json({ error: 'Task not found' }, 404);
+    if (!visible(task.visibility, task.owner_user_id, userId)) return c.json({ error: 'Task not found' }, 404);
+
+    const body = c.req.valid('json');
+    const id = await createSubtask(db, taskId, body.title, body.position ?? 0);
+    const fresh = await db.execute({ sql: 'SELECT * FROM subtasks WHERE id = ?', args: [id] });
+    return c.json({ subtask: subtaskShape(fresh.rows[0]), task: await fullTask(db, taskId) }, 201);
+  },
+);
+
+workspaceRoutes.patch(
+  '/subtasks/:subtaskId{[0-9]+}',
+  zValidator(
+    'json',
+    z.object({
+      title: z.string().min(1).optional(),
+      completed: z.boolean().optional(),
+      position: z.number().int().optional(),
+    }),
+  ),
+  async (c) => {
+    const db = c.get('db');
+    const userId = c.get('userId');
+    const subtaskId = Number(c.req.param('subtaskId'));
+    const subtask = await loadSubtask(db, subtaskId);
+    if (!subtask) return c.json({ error: 'Subtask not found' }, 404);
+    const task = await loadTask(db, Number(subtask.task_id));
+    if (!task || !visible(task.visibility, task.owner_user_id, userId)) return c.json({ error: 'Subtask not found' }, 404);
+
+    const body = c.req.valid('json');
+    const sets: string[] = [];
+    const args: unknown[] = [];
+    if (body.title !== undefined) {
+      sets.push('title = ?');
+      args.push(body.title);
+    }
+    if (body.completed !== undefined) {
+      sets.push('completed = ?');
+      args.push(body.completed ? 1 : 0);
+    }
+    if (body.position !== undefined) {
+      sets.push('position = ?');
+      args.push(body.position);
+    }
+    if (sets.length > 0) {
+      args.push(subtaskId);
+      await db.execute({ sql: `UPDATE subtasks SET ${sets.join(', ')} WHERE id = ?`, args });
+    }
+    const fresh = await db.execute({ sql: 'SELECT * FROM subtasks WHERE id = ?', args: [subtaskId] });
+    return c.json({ subtask: subtaskShape(fresh.rows[0]), task: await fullTask(db, Number(subtask.task_id)) });
+  },
+);
+
+workspaceRoutes.delete('/subtasks/:subtaskId{[0-9]+}', async (c) => {
+  const db = c.get('db');
+  const userId = c.get('userId');
+  const subtaskId = Number(c.req.param('subtaskId'));
+  const subtask = await loadSubtask(db, subtaskId);
+  if (!subtask) return c.json({ error: 'Subtask not found' }, 404);
+  const task = await loadTask(db, Number(subtask.task_id));
+  if (!task || !visible(task.visibility, task.owner_user_id, userId)) return c.json({ error: 'Subtask not found' }, 404);
+  await db.execute({ sql: 'DELETE FROM subtasks WHERE id = ?', args: [subtaskId] });
+  return c.json({ message: 'Subtask deleted' });
+});
+
+export { workspaceRoutes };
+export { DEFAULT_LIST_COLUMNS, DEFAULT_PROJECT_COLUMNS };

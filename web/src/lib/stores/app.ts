@@ -1,0 +1,697 @@
+// src/lib/stores/app.ts — the single source of truth for the app's data.
+//
+// Everything loads once through `/api/v1/bootstrap`; every mutation below
+// updates the store immediately (so the UI never waits on the network) and
+// then persists. A write that cannot reach the server while offline is parked
+// in the outbox and replayed later — see $lib/api.
+import { writable, derived, get, type Readable } from 'svelte/store';
+import {
+	amendQueuedCreate,
+	bootstrapAPI,
+	columnsAPI,
+	dropQueuedCreate,
+	enqueue,
+	isOffline,
+	listsAPI,
+	projectsAPI,
+	startOutboxSync,
+	subtasksAPI,
+	tasksAPI,
+	type ContainerCreate,
+	type ProjectUpdate,
+	type TaskCreate,
+	type TaskUpdate
+} from '$lib/api';
+import type { Column, Container, Family, Member, SmartView, Subtask, Task, User } from '$lib/types';
+import {
+	DEFAULT_LIST_COLUMNS,
+	DEFAULT_PROJECT_COLUMNS,
+	localId,
+	todayIso
+} from '$lib/types';
+import { fail, notify } from './feedback';
+import { uiActions } from './ui';
+
+export interface AppState {
+	loaded: boolean;
+	loading: boolean;
+	error: string;
+	user: User | null;
+	family: Family | null;
+	members: Member[];
+	containers: Container[];
+	tasks: Task[];
+}
+
+const initialState: AppState = {
+	loaded: false,
+	loading: false,
+	error: '',
+	user: null,
+	family: null,
+	members: [],
+	containers: [],
+	tasks: []
+};
+
+export const appStore = writable<AppState>(initialState);
+
+// ---------------------------------------------------------------------------
+// Small helpers
+// ---------------------------------------------------------------------------
+
+function hasResponse(err: unknown): boolean {
+	return (
+		typeof err === 'object' &&
+		err !== null &&
+		'response' in err &&
+		!!(err as { response?: unknown }).response
+	);
+}
+
+function errorMessage(err: unknown, fallback: string): string {
+	if (typeof err === 'object' && err !== null) {
+		const data = (err as { response?: { data?: { error?: string } } }).response?.data;
+		if (data?.error) return data.error;
+	}
+	return fallback;
+}
+
+function byPosition(a: { position: number }, b: { position: number }): number {
+	return a.position - b.position;
+}
+
+function taskPatch(id: number, patch: Partial<Task>): void {
+	appStore.update((s) => ({
+		...s,
+		tasks: s.tasks.map((t) => (t.id === id ? { ...t, ...patch } : t))
+	}));
+}
+
+function replaceTask(id: number, saved: Task): void {
+	appStore.update((s) => ({
+		...s,
+		tasks: s.tasks.map((t) =>
+			t.id === id ? { ...saved, subtasks: saved.subtasks ?? t.subtasks ?? [] } : t
+		)
+	}));
+}
+
+function removeTaskLocal(id: number): Task | undefined {
+	let removed: Task | undefined;
+	appStore.update((s) => {
+		removed = s.tasks.find((t) => t.id === id);
+		return { ...s, tasks: s.tasks.filter((t) => t.id !== id) };
+	});
+	return removed;
+}
+
+function taskSubtasks(taskId: number, fn: (subs: Subtask[]) => Subtask[]): void {
+	appStore.update((s) => ({
+		...s,
+		tasks: s.tasks.map((t) => {
+			if (t.id !== taskId) return t;
+			const subtasks = fn(t.subtasks ?? []);
+			return {
+				...t,
+				subtasks,
+				subtaskCount: subtasks.length,
+				completedSubtaskCount: subtasks.filter((x) => x.completed).length
+			};
+		})
+	}));
+}
+
+function withCounts(task: Task, subtasks: Subtask[]): Task {
+	return {
+		...task,
+		subtasks,
+		subtaskCount: subtasks.length,
+		completedSubtaskCount: subtasks.filter((s) => s.completed).length
+	};
+}
+
+function nextTaskPosition(state: AppState, input: Pick<TaskCreate, 'listId' | 'projectId'>): number {
+	const siblings = state.tasks.filter(
+		(t) => t.listId === (input.listId ?? null) && t.projectId === (input.projectId ?? null)
+	);
+	return siblings.reduce((max, t) => Math.max(max, t.position + 1), 0);
+}
+
+// ---------------------------------------------------------------------------
+// Container / column lookups
+// ---------------------------------------------------------------------------
+
+export function containerByKey(state: AppState, kind: Container['kind'], id: number | null): Container | null {
+	if (id === null) return null;
+	return state.containers.find((c) => c.kind === kind && c.id === id) ?? null;
+}
+
+export function containerById(state: AppState, id: number | null, kind?: Container['kind']): Container | null {
+	if (id === null) return null;
+	if (kind) return state.containers.find((c) => c.kind === kind && c.id === id) ?? null;
+	return state.containers.find((c) => c.id === id) ?? null;
+}
+
+export function containerOf(state: AppState, task: Task): Container | null {
+	if (task.listId !== null) {
+		const list = state.containers.find((c) => c.kind === 'list' && c.id === task.listId);
+		if (list) return list;
+	}
+	if (task.projectId !== null) {
+		return state.containers.find((c) => c.kind === 'project' && c.id === task.projectId) ?? null;
+	}
+	return null;
+}
+
+/** A container's ordered columns, synthesising sensible defaults if missing. */
+export function columnsFor(container: Container | null): Column[] {
+	if (!container) return [];
+	if (container.columns && container.columns.length > 0) {
+		return [...container.columns].sort(byPosition);
+	}
+	const defaults = container.kind === 'project' ? DEFAULT_PROJECT_COLUMNS : DEFAULT_LIST_COLUMNS;
+	return defaults.map((title, i) => ({
+		id: -(container.id * 100 + i) - 1,
+		listId: container.kind === 'list' ? container.id : null,
+		projectId: container.kind === 'project' ? container.id : null,
+		title,
+		position: i,
+		wipLimit: null
+	}));
+}
+
+/** The "Done" lane: the column titled Done, else the last one. */
+export function doneColumn(columns: Column[]): Column | null {
+	if (columns.length === 0) return null;
+	const named = columns.find((c) => c.title.trim().toLowerCase() === 'done');
+	return named ?? columns[columns.length - 1];
+}
+
+export function tasksForContainer(state: AppState, container: Container): Task[] {
+	const tasks =
+		container.kind === 'project'
+			? state.tasks.filter((t) => t.projectId === container.id)
+			: state.tasks.filter((t) => t.listId === container.id);
+	return tasks.sort((a, b) => a.position - b.position || a.id - b.id);
+}
+
+/** Split a list of tasks into the incomplete set and the completed set. */
+export function splitCompleted(tasks: Task[]): { active: Task[]; completed: Task[] } {
+	const active: Task[] = [];
+	const completed: Task[] = [];
+	for (const t of tasks) (t.completed ? completed : active).push(t);
+	return { active, completed };
+}
+
+// ---------------------------------------------------------------------------
+// Derived views
+// ---------------------------------------------------------------------------
+
+export const privateContainers = derived(appStore, ($a) =>
+	$a.containers.filter((c) => c.visibility === 'private').sort(byPosition)
+);
+export const familyContainers = derived(appStore, ($a) =>
+	$a.containers.filter((c) => c.visibility === 'family').sort(byPosition)
+);
+
+/** Every distinct label in use, for the sheet's label suggestions. */
+export const allLabels = derived(appStore, ($a) => {
+	const set = new Set<string>();
+	for (const t of $a.tasks) for (const l of t.labels ?? []) set.add(l);
+	return [...set].sort((x, y) => x.localeCompare(y));
+});
+
+function smartSort(a: Task, b: Task): number {
+	const ad = a.dueDate ?? '9999-12-31';
+	const bd = b.dueDate ?? '9999-12-31';
+	if (ad !== bd) return ad < bd ? -1 : 1;
+	return a.position - b.position;
+}
+
+export const smartTasks: Readable<Record<SmartView, Task[]>> = derived(appStore, ($a) => {
+	const today = todayIso();
+	const me = $a.user?.id ?? null;
+	const open = $a.tasks.filter((t) => !t.completed);
+	return {
+		my_day: open.filter((t) => t.myDayDate === today).sort(smartSort),
+		starred: open.filter((t) => t.starred).sort(smartSort),
+		inbox: open
+			.filter((t) => t.listId === null && t.projectId === null)
+			.sort(smartSort),
+		assigned: me ? open.filter((t) => t.assignedToUserId === me).sort(smartSort) : [],
+		upcoming: open
+			.filter((t) => t.dueDate !== null && t.dueDate >= today)
+			.sort(smartSort)
+	};
+});
+
+export const smartCounts: Readable<Record<SmartView, number>> = derived(smartTasks, ($v) => ({
+	my_day: $v.my_day.length,
+	starred: $v.starred.length,
+	inbox: $v.inbox.length,
+	assigned: $v.assigned.length,
+	upcoming: $v.upcoming.length
+}));
+
+// ---------------------------------------------------------------------------
+// Loading
+// ---------------------------------------------------------------------------
+
+let startedOutbox = false;
+
+export async function loadApp(): Promise<void> {
+	appStore.update((s) => ({ ...s, loading: true, error: '' }));
+	try {
+		const data = await bootstrapAPI.get();
+		const containers: Container[] = [
+			...(data.projects ?? []).map((p) => ({ ...p, kind: 'project' as const })),
+			...(data.lists ?? []).map((l) => ({ ...l, kind: 'list' as const }))
+		].sort(byPosition);
+		const tasks: Task[] = (data.tasks ?? []).map((t) =>
+			withCounts({ ...t }, (t.subtasks ?? []).slice().sort(byPosition))
+		);
+		appStore.set({
+			loaded: true,
+			loading: false,
+			error: '',
+			user: data.user ?? null,
+			family: data.family ?? null,
+			members: data.members ?? [],
+			containers,
+			tasks
+		});
+	} catch (err) {
+		appStore.update((s) => ({
+			...s,
+			loading: false,
+			error: errorMessage(err, 'Could not load your workspace.')
+		}));
+		throw err;
+	}
+}
+
+/** Flush the outbox then reload the workspace. Called on boot and reconnect. */
+export async function syncApp(): Promise<void> {
+	if (!startedOutbox) {
+		startedOutbox = true;
+		startOutboxSync(async () => {
+			await loadApp();
+			notify('Offline changes synced.');
+		});
+	}
+	await loadApp();
+}
+
+// ---------------------------------------------------------------------------
+// Task mutations
+// ---------------------------------------------------------------------------
+
+function applyLocal(task: Task, patch: TaskUpdate, state: AppState): Task {
+	const next: Task = { ...task };
+	if (patch.title !== undefined) next.title = patch.title;
+	if (patch.notes !== undefined) next.notes = patch.notes ?? null;
+	if (patch.visibility !== undefined) next.visibility = patch.visibility;
+	if (patch.assignedToUserId !== undefined) next.assignedToUserId = patch.assignedToUserId ?? null;
+	if (patch.priority !== undefined) next.priority = patch.priority;
+	if (patch.starred !== undefined) next.starred = patch.starred;
+	if (patch.myDayDate !== undefined) next.myDayDate = patch.myDayDate ?? null;
+	if (patch.dueDate !== undefined) next.dueDate = patch.dueDate ?? null;
+	if (patch.recurrenceRule !== undefined) next.recurrenceRule = patch.recurrenceRule ?? null;
+	if (patch.labels !== undefined) next.labels = patch.labels;
+	if (patch.position !== undefined) next.position = patch.position;
+	if (patch.listId !== undefined) next.listId = patch.listId ?? null;
+	if (patch.projectId !== undefined) next.projectId = patch.projectId ?? null;
+	if (patch.columnId !== undefined) next.columnId = patch.columnId ?? null;
+	if (patch.completed !== undefined) {
+		next.completed = patch.completed;
+		next.completedAt = patch.completed ? new Date().toISOString() : null;
+		next.completedByUserId = patch.completed ? state.user?.id ?? null : null;
+	}
+	next.updatedAt = new Date().toISOString();
+	return next;
+}
+
+export const taskActions = {
+	async create(input: TaskCreate): Promise<Task> {
+		const state = get(appStore);
+		const container = containerById(
+			state,
+			input.listId ?? input.projectId ?? null
+		);
+		const tempId = localId();
+		const now = new Date().toISOString();
+		const task: Task = {
+			id: tempId,
+			listId: input.listId ?? null,
+			projectId: input.projectId ?? null,
+			columnId: input.columnId ?? null,
+			title: input.title.trim(),
+			notes: input.notes ?? null,
+			visibility: input.visibility ?? container?.visibility ?? 'private',
+			ownerUserId: state.user?.id ?? '',
+			assignedToUserId: input.assignedToUserId ?? null,
+			priority: input.priority ?? 'normal',
+			starred: input.starred ?? false,
+			myDayDate: input.myDayDate ?? null,
+			dueDate: input.dueDate ?? null,
+			recurrenceRule: input.recurrenceRule ?? null,
+			labels: input.labels ?? [],
+			completed: false,
+			completedAt: null,
+			completedByUserId: null,
+			position: input.position ?? nextTaskPosition(state, input),
+			createdAt: now,
+			updatedAt: now,
+			subtasks: [],
+			subtaskCount: 0,
+			completedSubtaskCount: 0,
+			_pending: true
+		};
+		appStore.update((s) => ({ ...s, tasks: [...s.tasks, task] }));
+
+		if (isOffline()) {
+			enqueue({ op: 'task.create', tempId, body: input });
+			return task;
+		}
+		try {
+			const saved = await tasksAPI.create(input);
+			replaceTask(tempId, saved);
+			return saved;
+		} catch (err) {
+			if (hasResponse(err)) {
+				removeTaskLocal(tempId);
+				fail(errorMessage(err, 'Could not add the task.'));
+			} else {
+				enqueue({ op: 'task.create', tempId, body: input });
+			}
+			return task;
+		}
+	},
+
+	async update(id: number, patch: TaskUpdate): Promise<void> {
+		const state = get(appStore);
+		const prev = state.tasks.find((t) => t.id === id);
+		if (!prev) return;
+
+		// A task that is still only queued for creation folds the edit in.
+		if (id < 0) {
+			amendQueuedCreate(id, patch);
+			taskPatch(id, applyLocal(prev, patch, state));
+			return;
+		}
+
+		taskPatch(id, applyLocal(prev, patch, state));
+		if (isOffline()) {
+			enqueue({ op: 'task.update', id, patch });
+			return;
+		}
+		try {
+			const saved = await tasksAPI.update(id, patch);
+			replaceTask(id, saved);
+		} catch (err) {
+			if (hasResponse(err)) {
+				taskPatch(id, prev);
+				fail(errorMessage(err, 'Could not save the task.'));
+			} else {
+				enqueue({ op: 'task.update', id, patch });
+			}
+		}
+	},
+
+	async remove(id: number): Promise<void> {
+		const removed = removeTaskLocal(id);
+		uiActions.closeSheet();
+		if (!removed) return;
+		if (id < 0) {
+			dropQueuedCreate(id);
+			return;
+		}
+		if (isOffline()) {
+			enqueue({ op: 'task.delete', id });
+			return;
+		}
+		try {
+			await tasksAPI.remove(id);
+		} catch (err) {
+			if (hasResponse(err)) {
+				appStore.update((s) => ({ ...s, tasks: [...s.tasks, removed] }));
+				fail(errorMessage(err, 'Could not delete the task.'));
+			} else {
+				enqueue({ op: 'task.delete', id });
+			}
+		}
+	},
+
+	async setDone(id: number, done: boolean): Promise<void> {
+		const state = get(appStore);
+		const task = state.tasks.find((t) => t.id === id);
+		if (!task) return;
+		const columns = columnsFor(containerOf(state, task));
+		const patch: TaskUpdate = { completed: done };
+		if (columns.length > 0) {
+			const target = done ? doneColumn(columns) : columns[0];
+			if (target) patch.columnId = target.id;
+		}
+		await taskActions.update(id, patch);
+	},
+
+	async toggleDone(id: number): Promise<void> {
+		const task = get(appStore).tasks.find((t) => t.id === id);
+		if (!task) return;
+		await taskActions.setDone(id, !task.completed);
+	},
+
+	async toggleStar(id: number): Promise<void> {
+		const task = get(appStore).tasks.find((t) => t.id === id);
+		if (!task) return;
+		await taskActions.update(id, { starred: !task.starred });
+	},
+
+	async toggleMyDay(id: number): Promise<void> {
+		const task = get(appStore).tasks.find((t) => t.id === id);
+		if (!task) return;
+		const today = todayIso();
+		await taskActions.update(id, { myDayDate: task.myDayDate === today ? null : today });
+	},
+
+	/** Drag-and-drop / Move control: reassign the column and keep Done in sync. */
+	async move(id: number, columnId: number, position: number): Promise<void> {
+		const state = get(appStore);
+		const task = state.tasks.find((t) => t.id === id);
+		if (!task) return;
+		const columns = columnsFor(containerOf(state, task));
+		const done = doneColumn(columns);
+		const patch: TaskUpdate = { columnId, position };
+		if (done) {
+			if (done.id === columnId) patch.completed = true;
+			else if (task.completed) patch.completed = false;
+		}
+		await taskActions.update(id, patch);
+	}
+};
+
+// ---------------------------------------------------------------------------
+// Subtask mutations
+// ---------------------------------------------------------------------------
+
+export const subtaskActions = {
+	async create(taskId: number, title: string): Promise<void> {
+		const clean = title.trim();
+		if (!clean) return;
+		const existing = get(appStore).tasks.find((t) => t.id === taskId)?.subtasks ?? [];
+		const tempId = localId();
+		const subtask: Subtask = {
+			id: tempId,
+			taskId,
+			title: clean,
+			completed: false,
+			position: existing.length,
+			_pending: true
+		};
+		taskSubtasks(taskId, (subs) => [...subs, subtask]);
+
+		if (isOffline()) {
+			enqueue({ op: 'subtask.create', tempId, taskId, title: clean, position: existing.length });
+			return;
+		}
+		try {
+			const res = await subtasksAPI.create(taskId, { title: clean });
+			if (res.task) replaceTask(taskId, res.task);
+			else taskSubtasks(taskId, (subs) => subs.map((s) => (s.id === tempId ? res.subtask : s)));
+		} catch (err) {
+			if (hasResponse(err)) {
+				taskSubtasks(taskId, (subs) => subs.filter((s) => s.id !== tempId));
+				fail(errorMessage(err, 'Could not add the step.'));
+			} else {
+				enqueue({ op: 'subtask.create', tempId, taskId, title: clean, position: existing.length });
+			}
+		}
+	},
+
+	async toggle(taskId: number, subtaskId: number, completed: boolean): Promise<void> {
+		taskSubtasks(taskId, (subs) =>
+			subs.map((s) => (s.id === subtaskId ? { ...s, completed } : s))
+		);
+		if (isOffline()) {
+			enqueue({ op: 'subtask.update', id: subtaskId, patch: { completed } });
+			return;
+		}
+		try {
+			const res = await subtasksAPI.update(subtaskId, { completed });
+			if (res.task) replaceTask(taskId, res.task);
+		} catch (err) {
+			if (hasResponse(err)) fail(errorMessage(err, 'Could not update the step.'));
+			else enqueue({ op: 'subtask.update', id: subtaskId, patch: { completed } });
+		}
+	},
+
+	async remove(taskId: number, subtaskId: number): Promise<void> {
+		taskSubtasks(taskId, (subs) => subs.filter((s) => s.id !== subtaskId));
+		if (subtaskId < 0) return; // never reached the server; nothing to delete
+		if (isOffline()) {
+			enqueue({ op: 'subtask.delete', id: subtaskId });
+			return;
+		}
+		try {
+			await subtasksAPI.remove(subtaskId);
+		} catch (err) {
+			if (hasResponse(err)) fail(errorMessage(err, 'Could not delete the step.'));
+			else enqueue({ op: 'subtask.delete', id: subtaskId });
+		}
+	}
+};
+
+// ---------------------------------------------------------------------------
+// Container + column mutations
+// ---------------------------------------------------------------------------
+
+export const containerActions = {
+	async create(input: ContainerCreate & { kind: Container['kind']; description?: string | null }): Promise<Container | null> {
+		if (isOffline()) {
+			fail('Connect to the internet to create a list or project.');
+			return null;
+		}
+		try {
+			const created =
+				input.kind === 'project'
+					? await projectsAPI.create(input)
+					: await listsAPI.create(input);
+			const container: Container = { ...created, kind: input.kind };
+			appStore.update((s) => ({ ...s, containers: [...s.containers, container] }));
+			uiActions.selectContainer(container.kind, container.id, container.defaultView);
+			notify(`${input.kind === 'project' ? 'Project' : 'List'} “${container.title}” created.`);
+			return container;
+		} catch (err) {
+			fail(errorMessage(err, 'Could not create it.'));
+			return null;
+		}
+	},
+
+	async update(kind: Container['kind'], id: number, patch: ProjectUpdate): Promise<void> {
+		const container = containerById(get(appStore), id, kind);
+		if (!container) return;
+		appStore.update((s) => ({
+			...s,
+			containers: s.containers.map((c) => (c.kind === kind && c.id === id ? { ...c, ...patch } : c))
+		}));
+		try {
+			const saved =
+				container.kind === 'project'
+					? await projectsAPI.update(id, patch)
+					: await listsAPI.update(id, patch);
+			appStore.update((s) => ({
+				...s,
+				containers: s.containers.map((c) => (c.kind === kind && c.id === id ? { ...saved, kind: container.kind } : c))
+			}));
+		} catch (err) {
+			fail(errorMessage(err, 'Could not save the changes.'));
+		}
+	},
+
+	async remove(kind: Container['kind'], id: number): Promise<void> {
+		const container = containerById(get(appStore), id, kind);
+		if (!container) return;
+		appStore.update((s) => ({
+			...s,
+			containers: s.containers.filter((c) => !(c.kind === kind && c.id === id)),
+			tasks: s.tasks.filter((t) =>
+				container.kind === 'project' ? t.projectId !== id : t.listId !== id
+			)
+		}));
+		uiActions.selectSmart('my_day');
+		try {
+			if (container.kind === 'project') await projectsAPI.remove(id);
+			else await listsAPI.remove(id);
+			notify('Deleted.');
+		} catch (err) {
+			fail(errorMessage(err, 'Could not delete it.'));
+		}
+	},
+
+	async addColumn(container: Container, title: string): Promise<void> {
+		const clean = title.trim();
+		if (!clean) return;
+		const columns = columnsFor(container);
+		try {
+			const column = await columnsAPI.create({
+				listId: container.kind === 'list' ? container.id : null,
+				projectId: container.kind === 'project' ? container.id : null,
+				title: clean,
+				position: columns.length
+			});
+			appStore.update((s) => ({
+				...s,
+				containers: s.containers.map((c) =>
+					c.kind === container.kind && c.id === container.id ? { ...c, columns: [...c.columns, column] } : c
+				)
+			}));
+		} catch (err) {
+			fail(errorMessage(err, 'Could not add the column.'));
+		}
+	},
+
+	async renameColumn(containerId: number, columnId: number, title: string): Promise<void> {
+		const clean = title.trim();
+		if (!clean) return;
+		appStore.update((s) => ({
+			...s,
+			containers: s.containers.map((c) => ({
+				...c,
+				columns: c.columns.map((col) =>
+					col.id === columnId ? { ...col, title: clean } : col
+				)
+			}))
+		}));
+		if (columnId < 0) return;
+		try {
+			await columnsAPI.update(columnId, { title: clean });
+		} catch (err) {
+			fail(errorMessage(err, 'Could not rename the column.'));
+		}
+	},
+
+	async removeColumn(containerId: number, columnId: number): Promise<void> {
+		appStore.update((s) => ({
+			...s,
+			containers: s.containers.map((c) => ({
+				...c,
+				columns: c.columns.filter((col) => col.id !== columnId)
+			}))
+		}));
+		if (columnId < 0) return;
+		try {
+			await columnsAPI.remove(columnId);
+		} catch (err) {
+			fail(errorMessage(err, 'Could not delete the column.'));
+		}
+	}
+};
+
+// ---------------------------------------------------------------------------
+// Bootstrap-on-auth
+// ---------------------------------------------------------------------------
+
+export function resetApp(): void {
+	appStore.set({ ...initialState });
+}

@@ -1,0 +1,143 @@
+---
+title: Self-hosting CribList
+description: Run CribList on your own hardware. Free forever, no account, no telemetry — and the version that keeps working when everything else goes away.
+---
+
+import { withBase, SIBLING_SITE_URL } from '../../site.config';
+
+<div class="ct-card ct-card--edge" style="margin:0 0 1.75rem">
+	<p style="margin:0">
+		<strong>CribList is free and open source.</strong> There is no hosted
+		version and no paid tier — self-hosting <em>is</em> running CribList. This
+		page is about doing that, which is not difficult. If you can run Docker,
+		you can run CribList.
+	</p>
+</div>
+
+## What you get by running it yourself
+
+- **Your hardware, your disk.** Every family's data sits in a volume you
+  control. Nothing is uploaded anywhere.
+- **No account to create.** No sign-up, no email verification loop, no company
+  holding a copy of your household's lists.
+- **No telemetry.** Not opt-in, not anonymized — there is none to enable.
+- **No service to outgrow.** Nothing to migrate away from and nothing that can
+  expire, because the only thing it depends on is hardware you already own.
+- **The master key is yours.** The single most important thing in a CribList
+  install is a value only you hold, and you can back it up independently of
+  anything else.
+
+## What you take on
+
+Honesty about the trade-off, because a self-hosted tool pushes work onto you:
+
+| CribList handles | You handle |
+| --- | --- |
+| Keeping the app working | Keeping the **host** patched and running |
+| Encrypting the database at rest | Backing up the volume **and the master key** |
+| Auth, roles, household sharing | TLS if you expose it to the internet |
+| Private vs. family enforcement | Disk space, which is modest for lists |
+
+The one that catches people out is the master key. See below.
+
+## Five minutes to a running instance
+
+```bash
+git clone https://github.com/stewartshea/criblist.git
+cd criblist
+./scripts/init-env.sh   # writes .env with freshly generated secrets
+docker compose up -d
+```
+
+Then open [http://localhost:3011](http://localhost:3011). The API health check
+is on [http://localhost:3010/health](http://localhost:3010/health).
+
+`init-env.sh` generates `CRIBLIST_MASTER_KEY` and `JWT_SECRET` with
+`openssl rand -hex 32`, writes a `.env` at mode `0600`, and **refuses to
+overwrite an existing file**. That refusal protects the only copy of your key.
+
+Full detail, including the production variant for a server:
+[Installation →](./getting-started/installation/).
+
+## Back up the key first
+
+<div class="ct-card ct-card--edge ct-card--alert" style="margin:1.75rem 0">
+	<p style="margin:0 0 .6rem"><strong>The one thing to do before you log in.</strong></p>
+	<p style="margin:0">
+		<em>Every family's database is encrypted with a key derived from
+		<code>CRIBLIST_MASTER_KEY</code>. It cannot be recovered and it cannot be
+		rotated.</em> If you lose it, the data is unrecoverable — with no error to
+		warn you first. If you change it later, the same thing happens to every
+		family.
+	</p>
+</div>
+
+```bash
+grep CRIBLIST_MASTER_KEY /path/to/criblist/.env
+```
+
+Put that value in a password manager, **somewhere other than the data volume**.
+A copy of the key on the same disk as the data protects you from nothing. Then
+read [Backup & restore](./guides/backup-and-restore/), which covers both halves
+and includes a restore you should test once.
+
+## What you need
+
+- **Docker** with Compose v2 — the only hard requirement
+- Roughly 1 GB for the images, plus whatever your lists need
+- Node.js 22+ only if you plan to run the services outside containers
+
+You do **not** need a domain, a public IP, or a TLS certificate to start.
+
+:::note[Running a public instance? A VPN beats a hardening project.]
+Put it behind Tailscale or WireGuard and the public attack surface is gone. If
+you would rather have a hostname,
+[Reverse proxy & TLS](./guides/reverse-proxy-and-tls/) has working Caddy,
+Traefik and nginx configs.
+:::
+
+## Running beside CribTracker
+
+CribList is the sibling app to **CribTracker**, the care log, and the two are
+built to share one host: CribList binds `3010`/`3011`, CribTracker keeps
+`3000`/`3001`. Point a sibling CribTracker instance at CribList and its
+low-stock and due-maintenance events land here as tasks — optional, off by
+default, and one-directional.
+
+<div class="ct-card ct-card--edge" style="margin:1.5rem 0">
+	<p style="margin:0">
+		<a href={SIBLING_SITE_URL} rel="noopener">CribTracker — the family &amp; home care log →</a>
+	</p>
+</div>
+
+## Already have a server or a cluster?
+
+- [Reverse proxy & TLS](./guides/reverse-proxy-and-tls/) — one domain, one
+  certificate, no CORS
+- [Kubernetes](./guides/kubernetes/) — a single-pod topology, and why
+  `replicas: 1` is load-bearing
+- [Containers & volumes](./reference/containers/) — what is in each image, and
+  what is deliberately not
+
+## The honest short answer
+
+CribList is free because there is nothing to charge for. The software is
+[Apache-2.0](https://github.com/stewartshea/criblist), your data never leaves the
+machine you installed it on, and there is no revenue model attached to it.
+
+If it saves you time, the project accepts
+[sponsorship](https://github.com/sponsors/stewartshea) — which buys maintainer
+time and nothing else. No feature is behind it, and none ever will be.
+
+<div class="ct-card ct-card--edge" style="margin-top:1.75rem">
+	<p style="margin:0 0 .6rem"><strong>Prefer to read the code first?</strong></p>
+	<p style="margin:0">
+		The whole application is
+		<a href="https://github.com/stewartshea/criblist" rel="noopener">Apache-2.0</a>
+		and about two containers. The tenant model is one encrypted SQLite file per
+		family plus a visibility predicate, explained in
+		<a href={withBase('reference/architecture/')}>Architecture</a>, and what is
+		and isn't encrypted is in
+		<a href={withBase('reference/security/')}>Security model</a>.
+	</p>
+</div>

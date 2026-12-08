@@ -1,0 +1,20 @@
+{
+	"name": "CribList",
+	"short_name": "CribList",
+	"description": "Private, shared lists and Kanban boards for the whole family",
+	"id": "criblist",
+	"start_url": "/",
+	"scope": "/",
+	"display": "standalone",
+	"background_color": "#f4efe6",
+	"theme_color": "#1F5E56",
+	"orientation": "portrait-primary",
+	"icons": [
+		{
+			"src": "/favicon.svg",
+			"sizes": "any",
+			"type": "image/svg+xml",
+			"purpose": "any maskable"
+		}
+	]
+}

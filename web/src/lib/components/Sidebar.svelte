@@ -1,0 +1,164 @@
+<script lang="ts">
+	// The workspace switcher: five smart views, then the private space, then the
+	// family space. Rendered two ways — a static desktop column and (inside the
+	// layout) the sliding mobile drawer — from this one body.
+	import { Plus, Lock, Users, Settings as SettingsIcon } from 'lucide-svelte';
+	import { SMART_VIEW_ICONS, type IconComponent } from '$lib/icons';
+	import ContainerIcon from './ContainerIcon.svelte';
+	import { appStore, privateContainers, familyContainers, smartCounts } from '$lib/stores/app';
+	import { uiStore, uiActions } from '$lib/stores/ui';
+	import { containerTitle } from '$lib/format';
+	import type { Container, SmartView, Visibility } from '$lib/types';
+
+	export let collapsed = false;
+	export let onNavigate: () => void = () => {};
+
+	const smartViews: { id: SmartView; label: string; icon: IconComponent }[] = [
+		{ id: 'my_day', label: 'My Day', icon: SMART_VIEW_ICONS.my_day },
+		{ id: 'starred', label: 'Starred', icon: SMART_VIEW_ICONS.starred },
+		{ id: 'inbox', label: 'Inbox', icon: SMART_VIEW_ICONS.inbox },
+		{ id: 'assigned', label: 'Assigned to Me', icon: SMART_VIEW_ICONS.assigned },
+		{ id: 'upcoming', label: 'Upcoming', icon: SMART_VIEW_ICONS.upcoming }
+	];
+
+	// Open tasks per container key (a task counts toward both its list and board).
+	$: openByContainer = $appStore.tasks.reduce<Record<string, number>>((acc, t) => {
+		if (t.completed) return acc;
+		if (t.listId !== null) acc[`list-${t.listId}`] = (acc[`list-${t.listId}`] ?? 0) + 1;
+		if (t.projectId !== null) acc[`project-${t.projectId}`] = (acc[`project-${t.projectId}`] ?? 0) + 1;
+		return acc;
+	}, {});
+
+	function isSmartActive(id: SmartView): boolean {
+		return $uiStore.selection.kind === 'smart' && $uiStore.selection.id === id;
+	}
+	function isContainerActive(c: Container): boolean {
+		return (
+			$uiStore.selection.kind === 'container' &&
+			$uiStore.selection.containerKind === c.kind &&
+			$uiStore.selection.id === c.id
+		);
+	}
+	function selectSmart(id: SmartView) {
+		uiActions.selectSmart(id);
+		onNavigate();
+	}
+	function selectContainer(c: Container) {
+		uiActions.selectContainer(c.kind, c.id, c.defaultView);
+		onNavigate();
+	}
+	function newContainer(kind: 'list' | 'project', visibility: Visibility) {
+		uiActions.openCreate({ kind, visibility });
+		onNavigate();
+	}
+
+	const itemBase =
+		'group flex items-center gap-2.5 rounded-lg text-sm font-medium transition-colors min-h-[40px]';
+	$: sections = [
+		{ label: 'My Private Space', visibility: 'private' as const, list: $privateContainers, note: 'Only you' },
+		{ label: 'Family Shared Space', visibility: 'family' as const, list: $familyContainers, note: 'Everyone' }
+	];
+</script>
+
+<nav class="flex h-full flex-col gap-1 overflow-y-auto px-2.5 py-3" aria-label="Workspace">
+	<div class="flex flex-col gap-0.5">
+		{#each smartViews as view (view.id)}
+			{@const active = isSmartActive(view.id)}
+			{@const count = $smartCounts[view.id]}
+			<button
+				type="button"
+				class="{itemBase} w-full px-2.5 {active ? 'bg-primary text-on-primary shadow-sm' : 'text-ink hover:bg-surface2'}"
+				aria-current={active ? 'page' : undefined}
+				title={collapsed ? view.label : undefined}
+				on:click={() => selectSmart(view.id)}
+			>
+				<svelte:component this={view.icon} size={18} strokeWidth={active ? 2.3 : 1.9} class="shrink-0" />
+				{#if !collapsed}
+					<span class="flex-1 truncate text-left">{view.label}</span>
+					{#if count > 0}
+						<span
+							class="shrink-0 rounded-full px-1.5 text-[11px] font-bold {active
+								? 'bg-on-primary/20 text-on-primary'
+								: 'bg-surface2 text-ink-soft'}">{count}</span
+						>
+					{/if}
+				{:else if count > 0}
+					<span class="ml-auto shrink-0 w-1.5 h-1.5 rounded-full bg-accent"></span>
+				{/if}
+			</button>
+		{/each}
+	</div>
+
+	{#each sections as section}
+		<div class="mt-4">
+			<div class="flex items-center gap-1.5 px-2.5 pb-1.5 text-[11px] font-bold uppercase tracking-wide text-ink-soft">
+				{#if section.visibility === 'private'}
+					<Lock size={13} strokeWidth={2.4} />
+				{:else}
+					<Users size={13} strokeWidth={2.4} />
+				{/if}
+				{#if !collapsed}
+					<span class="flex items-center gap-1.5">
+						{section.label}
+						<span class="rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] font-bold text-ink normal-case">
+							{section.note}
+						</span>
+					</span>
+				{/if}
+			</div>
+
+			<div class="flex flex-col gap-0.5">
+				{#each section.list as c (`${c.kind}-${c.id}`)}
+					{@const active = isContainerActive(c)}
+					{@const count = openByContainer[`${c.kind}-${c.id}`] ?? 0}
+					<button
+						type="button"
+						class="{itemBase} w-full px-2.5 {active ? 'bg-primary text-on-primary shadow-sm' : 'text-ink hover:bg-surface2'}"
+						aria-current={active ? 'page' : undefined}
+						title={collapsed ? containerTitle(c) : undefined}
+						on:click={() => selectContainer(c)}
+					>
+						<ContainerIcon icon={c.icon} kind={c.kind} size={18} strokeWidth={active ? 2.3 : 1.9} className="shrink-0" />
+						{#if !collapsed}
+							<span class="flex-1 truncate text-left">{containerTitle(c)}</span>
+							{#if count > 0}
+								<span
+									class="shrink-0 rounded-full px-1.5 text-[11px] font-bold {active
+										? 'bg-on-primary/20 text-on-primary'
+										: 'bg-surface2 text-ink-soft'}">{count}</span
+								>
+							{/if}
+							<span class="shrink-0 {active ? 'text-on-primary/70' : 'text-ink-soft'}" aria-hidden="true">
+								{#if section.visibility === 'private'}<Lock size={13} strokeWidth={2.2} />{:else}<Users size={13} strokeWidth={2.2} />{/if}
+							</span>
+						{/if}
+					</button>
+				{/each}
+
+				<button
+					type="button"
+					class="{itemBase} w-full px-2.5 text-ink-soft hover:text-ink hover:bg-surface2 border border-dashed border-line-soft"
+					title={collapsed ? `New ${section.visibility} list or project` : undefined}
+					on:click={() => newContainer('list', section.visibility)}
+				>
+					<Plus size={16} strokeWidth={2.4} class="shrink-0" />
+					{#if !collapsed}
+						<span class="truncate text-left">New {section.visibility === 'private' ? 'Private' : 'Shared'} List / Project</span>
+					{/if}
+				</button>
+			</div>
+		</div>
+	{/each}
+
+	<div class="mt-auto pt-4">
+		<a
+			href="/settings"
+			class="{itemBase} w-full px-2.5 text-ink-soft hover:text-ink hover:bg-surface2"
+			title={collapsed ? 'Settings' : undefined}
+			on:click={onNavigate}
+		>
+			<SettingsIcon size={16} strokeWidth={2.2} class="shrink-0" />
+			{#if !collapsed}<span class="truncate text-left">Settings</span>{/if}
+		</a>
+	</div>
+</nav>

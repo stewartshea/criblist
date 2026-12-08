@@ -1,0 +1,119 @@
+// server.ts
+// Wires the Hono app: observability, CORS, the auth guard, and every route
+// group. Exports the app for tests; binds a port only when run directly.
+import { Hono } from 'hono';
+import { serve } from '@hono/node-server';
+import { cors } from 'hono/cors';
+import { secureHeaders } from 'hono/secure-headers';
+
+import { requireAuth, jwtSecret, PUBLIC_AUTH_PATHS, type AuthEnv } from './auth';
+import { getDataDir, getMasterKeyHex } from './db-core';
+import { closeAllClients, ensureRegistry } from './namespaces';
+import { bootstrapAdmin } from './authz';
+import { log } from './logger';
+import { onError, onNotFound, requestLogger } from './request-log';
+
+import { authRoutes } from './routes/auth';
+import { familyRoutes } from './routes/families';
+import { workspaceRoutes } from './routes/workspace';
+import mcpRoutes from './routes/mcp';
+import { createMcpEndpoint } from './mcp/handler';
+import { setInternalFetch } from './mcp/caller';
+
+const app = new Hono<AuthEnv>();
+
+// Middleware. requestLogger() runs first so every downstream handler — including
+// requireAuth's 401s and the terminal error handler — has a correlation id.
+app.use('*', requestLogger());
+app.use(cors());
+app.use(secureHeaders());
+
+app.onError(onError);
+app.notFound(onNotFound);
+
+// Auth guard: every /api/v1 request needs a valid Bearer JWT, except the
+// public auth endpoints (register, login).
+app.use('/api/v1/*', async (c, next) => {
+  if (PUBLIC_AUTH_PATHS.has(c.req.path)) return next();
+  return requireAuth(c, next);
+});
+
+// Health check endpoints
+app.get('/health', (c) => c.json({ status: 'ok', timestamp: new Date().toISOString() }));
+app.get('/ready', (c) => c.json({ status: 'ready', timestamp: new Date().toISOString() }));
+
+// API routes
+app.route('/api/v1/auth', authRoutes);
+app.route('/api/v1/families', familyRoutes);
+// Agent access token management (personal MCP tokens), under the JWT guard.
+app.route('/api/v1/mcp', mcpRoutes);
+// workspaceRoutes owns /api/v1/bootstrap, /projects, /lists, /columns, /tasks,
+// /subtasks. Mounted last so the more specific groups above win.
+app.route('/api/v1', workspaceRoutes);
+
+// MCP tool server. Deliberately outside /api/v1: it authenticates itself with an
+// opaque agent token, not a JWT, and turns Streamable HTTP JSON-RPC into calls
+// against the same routes the web app uses.
+app.all('/mcp', createMcpEndpoint());
+// Let MCP tools dispatch through this same app (see mcp/caller.ts), so a tool
+// call is an ordinary route call with the same validation and authorization.
+setInternalFetch((req) => Promise.resolve(app.fetch(req)));
+
+// Root endpoint
+app.get('/', (c) =>
+  c.json({
+    message: 'Welcome to the Criblist API',
+    version: '1.0.0',
+    description: 'Self-hosted family lists, projects, and kanban',
+  }),
+);
+
+export default app;
+
+const port = Number(process.env.PORT || 3010);
+
+// Do not bind a port when imported by the test suite (vitest sets NODE_ENV=test);
+// tests exercise the app via app.fetch and must not race for the listener.
+if (process.env.NODE_ENV !== 'test') {
+  // Resolve the required secrets before binding a port. A process that serves
+  // traffic without a usable master key can only fail later, on first write,
+  // with the port already accepting connections.
+  getMasterKeyHex();
+  jwtSecret();
+
+  const shutdown = (signal: string) => {
+    log.info('shutting down', { event: 'shutdown', signal });
+    try {
+      closeAllClients();
+    } finally {
+      process.exit(0);
+    }
+  };
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
+
+  // The registry is opened before the listener is bound, so a pod with an
+  // unwritable data volume exits instead of accepting traffic that 500s.
+  void (async () => {
+    try {
+      await ensureRegistry();
+      await bootstrapAdmin();
+    } catch (error) {
+      log.error('registry database could not be opened — exiting', {
+        event: 'boot_failed',
+        dataDir: getDataDir(),
+        err: error,
+      });
+      process.exit(1);
+    }
+
+    serve({ fetch: app.fetch, port }, (info) => {
+      log.info('server listening', {
+        event: 'server_start',
+        port: info.port,
+        dataDir: getDataDir(),
+        env: process.env.NODE_ENV ?? 'development',
+      });
+    });
+  })();
+}

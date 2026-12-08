@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" role="img" aria-label="CribList">
+	<title>CribList</title>
+	<!-- Deep espresso tile, gold-ringed, so the mark reads on the dark header -->
+	<rect x="1" y="1" width="30" height="30" rx="7.5" fill="#2E2421" stroke="#F4C152" stroke-width="2" />
+	<!-- Bright teal check seal -->
+	<circle cx="14.5" cy="17.5" r="10" fill="#3FA595" stroke="#F4C152" stroke-width="2" />
+	<path d="M10.2 17.5l3 3.1 6.2-6.4" fill="none" stroke="#FFF6E5" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round" />
+	<!-- 4-point coral VIP sparkle star -->
+	<path d="M24.6 3.2l1.5 3.4 3.4 1.5-3.4 1.5-1.5 3.4-1.5-3.4-3.4-1.5 3.4-1.5z" fill="#E76F51" stroke="#F4C152" stroke-width="1.3" stroke-linejoin="round" />
+</svg>

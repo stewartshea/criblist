@@ -1,0 +1,122 @@
+name: Bug report
+description: Something in CribList is broken, wrong, or behaving unexpectedly.
+title: "bug: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to file a bug — it genuinely helps. Before you
+        go on, please:
+
+        - Search [existing issues](https://github.com/stewartshea/criblist/issues)
+          so we do not end up with two of the same.
+        - Check the [documentation](https://stewartshea.github.io/criblist/) in case
+          it is a configuration question rather than a bug.
+        - Report security problems through a
+          [private advisory](https://github.com/stewartshea/criblist/security/advisories/new),
+          **not** here.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Which part of CribList does this affect?
+      options:
+        - Lists (Wunderlist view)
+        - Boards (Trello Kanban view)
+        - Private vs. Family Visibility
+        - Offline Outbox / Sync
+        - MCP Server
+        - API / SQLCipher
+        - Self-Hosting / Docker
+    validations:
+      required: true
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: A clear description of the actual behaviour. If the screen looked wrong, say what it showed.
+      placeholder: I checked off a task in the Groceries list and ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect to happen?
+      description: What you thought would happen instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The smallest sequence that shows the problem. Number them.
+      placeholder: |
+        1. Open the Groceries list
+        2. Tap the [ List | Board ] toggle
+        3. Drag a card to another column
+        4. ...
+    validations:
+      required: true
+
+  - type: dropdown
+    id: visibility
+    attributes:
+      label: Was the item Private or Family-shared?
+      description: Visibility is enforced in the API, not just the UI, so this tells us a great deal.
+      options:
+        - Private to me
+        - Family shared
+        - Not sure / does not apply
+    validations:
+      required: false
+
+  - type: input
+    id: version
+    attributes:
+      label: CribList version
+      description: The release tag or `sha-<commit>` you are running. Find it on the GHCR image tag, or under Settings.
+      placeholder: v2026.12.07
+    validations:
+      required: false
+
+  - type: dropdown
+    id: install
+    attributes:
+      label: How are you running CribList?
+      options:
+        - Docker Compose (self-hosted)
+        - Kubernetes
+        - Running from source (local dev)
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: |
+        Browser and OS for UI bugs; Node, Docker, and host OS for server bugs.
+        Please paste any relevant API logs (`docker compose logs api`).
+      placeholder: |
+        Browser: Firefox 132 on macOS 15
+        Docker: 27.3.1, Compose v2.30
+        Host: Ubuntu 24.04 arm64
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched the existing issues and this is not a duplicate.
+          required: true
+        - label: This is not a security vulnerability (those go to a private advisory).
+          required: true

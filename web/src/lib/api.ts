@@ -1,0 +1,574 @@
+// src/lib/api.ts — the CribList API client plus the offline outbox.
+//
+// One axios instance carries the bearer token and turns a genuinely-expired
+// 401 into a single `criblist:unauthorized` event. The domain wrappers below
+// are the only place the rest of the app talks to `/api/v1/*`.
+//
+// The outbox parks optimistic task / subtask writes in localStorage
+// (`criblist.outbox`) while offline and replays them, in order, when the
+// connection returns. Client-generated (negative) ids are remapped to the
+// server's ids on replay so an update queued offline still lands on the right
+// row, and a create-then-complete pair replays as create-then-update.
+import axios, { type AxiosInstance } from 'axios';
+import { browser } from '$app/environment';
+import { writable } from 'svelte/store';
+import type {
+	Column,
+	Container,
+	Family,
+	Member,
+	Priority,
+	Subtask,
+	Task,
+	User,
+	ViewMode,
+	Visibility
+} from './types';
+
+/** Fired after any successful non-GET mutation so views can refresh badges. */
+export const DATA_CHANGED = 'criblist:data-changed';
+/** Fired when a genuinely-expired token forces a sign-out. */
+export const UNAUTHORIZED = 'criblist:unauthorized';
+
+export const STORAGE_TOKEN_KEY = 'criblist.token';
+export const OUTBOX_KEY = 'criblist.outbox';
+
+// Same-origin (relative /api/v1); Vite proxies /api to the API. PUBLIC_ is the
+// only env prefix exposed to the client (see vite.config.ts envPrefix).
+const API_BASE_URL =
+	browser && import.meta.env.PUBLIC_API_URL ? import.meta.env.PUBLIC_API_URL : '/api/v1';
+
+export const api: AxiosInstance = axios.create({
+	baseURL: API_BASE_URL,
+	timeout: 15000,
+	headers: { 'Content-Type': 'application/json' }
+});
+
+type JwtPayload = { userId?: string; exp?: number };
+
+function decodeJwtPayload(token: string): JwtPayload | null {
+	try {
+		const parts = token.split('.');
+		if (parts.length !== 3) return null;
+		const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+		const json = decodeURIComponent(
+			Array.prototype.map
+				.call(atob(b64), (c: string) => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2))
+				.join('')
+		);
+		return JSON.parse(json);
+	} catch {
+		return null;
+	}
+}
+
+function getToken(): string | null {
+	if (!browser) return null;
+	try {
+		return localStorage.getItem(STORAGE_TOKEN_KEY);
+	} catch {
+		return null;
+	}
+}
+
+export function isTokenExpired(token: string | null): boolean {
+	if (!token) return false;
+	try {
+		const payload = decodeJwtPayload(token);
+		if (!payload || !payload.exp) return false;
+		return payload.exp * 1000 < Date.now();
+	} catch {
+		return false;
+	}
+}
+
+export function tokenExpired(): boolean {
+	return isTokenExpired(getToken());
+}
+
+api.interceptors.request.use((config) => {
+	const token = getToken();
+	if (token) config.headers.Authorization = `Bearer ${token}`;
+	return config;
+});
+
+api.interceptors.response.use(
+	(response) => {
+		const method = (response.config.method || 'get').toLowerCase();
+		const url = response.config.url || '';
+		if (method !== 'get' && browser && !url.startsWith('/auth')) {
+			window.dispatchEvent(new Event(DATA_CHANGED));
+		}
+		return response;
+	},
+	(error) => {
+		const status = error?.response?.status;
+		if (status === 401 && isTokenExpired(getToken())) {
+			try {
+				localStorage.removeItem(STORAGE_TOKEN_KEY);
+			} catch {
+				/* storage unavailable */
+			}
+			if (browser) window.dispatchEvent(new Event(UNAUTHORIZED));
+		}
+		return Promise.reject(error);
+	}
+);
+
+// ---------------------------------------------------------------------------
+// Auth
+// ---------------------------------------------------------------------------
+
+export interface AuthUser {
+	id: string;
+	email: string;
+	firstName: string;
+	lastName: string;
+	emailVerified?: boolean;
+}
+
+export interface AuthResponse {
+	message?: string;
+	token: string;
+	user: AuthUser;
+}
+
+export interface MeResponse {
+	user: AuthUser & { createdAt?: string };
+	family: { id: string; name?: string; code?: string; role?: string };
+}
+
+export const authAPI = {
+	register: (body: { email: string; password: string; firstName: string; lastName: string }) =>
+		api.post<AuthResponse>('/auth/register', body).then((r) => r.data),
+	login: (body: { email: string; password: string }) =>
+		api.post<AuthResponse>('/auth/login', body).then((r) => r.data),
+	me: () => api.get<MeResponse>('/auth/me').then((r) => r.data)
+};
+
+// ---------------------------------------------------------------------------
+// Bootstrap
+// ---------------------------------------------------------------------------
+
+export interface BootstrapResponse {
+	user: (User & { emailVerified?: boolean }) | null;
+	family: Family;
+	members: Member[];
+	projects: RawContainer[];
+	lists: RawContainer[];
+	columns: Column[];
+	tasks: Task[];
+	counts: {
+		inbox: number;
+		myDay: number;
+		starred: number;
+		assignedToMe: number;
+		upcoming: number;
+		completed: number;
+	};
+}
+
+type RawContainer = Omit<Container, 'kind'> & { description?: string | null };
+
+export const bootstrapAPI = {
+	get: () => api.get<BootstrapResponse>('/bootstrap').then((r) => r.data)
+};
+
+// ---------------------------------------------------------------------------
+// Families
+// ---------------------------------------------------------------------------
+
+export interface Invitation {
+	id: number;
+	email: string;
+	token: string;
+	status: string;
+	familyId?: string;
+	createdAt?: string | null;
+	acceptedAt?: string | null;
+}
+
+export const familiesAPI = {
+	get: () =>
+		api
+			.get<{ family: Family }>('/families')
+			.then((r) => r.data.family),
+	members: () => api.get<{ members: Member[] }>('/families/members').then((r) => r.data.members),
+	invite: (email: string) =>
+		api
+			.post<{ message: string; invitation: Invitation }>('/families/invitations', { email })
+			.then((r) => r.data),
+	invitations: () =>
+		api.get<{ invitations: Invitation[] }>('/families/invitations').then((r) => r.data.invitations),
+	revoke: (id: number) => api.delete(`/families/invitations/${id}`).then((r) => r.data),
+	join: (familyId: string, token: string) =>
+		api
+			.post<{ message: string; familyId: string; token: string }>('/families/join', { familyId, token })
+			.then((r) => r.data)
+};
+
+// ---------------------------------------------------------------------------
+// Agent & MCP access — personal bearer tokens for the /mcp tool server
+// ---------------------------------------------------------------------------
+
+export type McpScope = 'read' | 'write';
+
+export interface McpToken {
+	id: string;
+	name: string | null;
+	scopes: McpScope[];
+	allowPrivate: boolean;
+	/** First few characters of the plaintext, safe to display in a listing. */
+	tokenPrefix: string;
+	createdAt: string;
+	lastUsedAt: string | null;
+	expiresAt: string | null;
+}
+
+export interface McpTokenCreate {
+	name?: string;
+	scopes?: McpScope[];
+	allowPrivate?: boolean;
+	expiresAt?: string | null;
+}
+
+export const mcpTokensAPI = {
+	list: () => api.get<{ tokens: McpToken[] }>('/mcp/tokens').then((r) => r.data.tokens),
+	create: (body: McpTokenCreate) =>
+		api
+			.post<{ token: string; mcpToken: McpToken }>('/mcp/tokens', body)
+			.then((r) => r.data),
+	revoke: (id: string) => api.delete(`/mcp/tokens/${id}`).then((r) => r.data)
+};
+
+// ---------------------------------------------------------------------------
+// Containers — projects + lists share a shape and two route prefixes
+// ---------------------------------------------------------------------------
+
+export interface ColumnInput {
+	title: string;
+	color?: string | null;
+	wipLimit?: number | null;
+	position?: number;
+}
+
+export interface ContainerCreate {
+	title: string;
+	icon?: string | null;
+	color?: string | null;
+	visibility?: Visibility;
+	defaultView?: ViewMode;
+	position?: number;
+	columns?: ColumnInput[];
+}
+
+export interface ProjectCreate extends ContainerCreate {
+	description?: string | null;
+}
+
+export interface ProjectUpdate {
+	title?: string;
+	description?: string | null;
+	icon?: string | null;
+	color?: string | null;
+	visibility?: Visibility;
+	defaultView?: ViewMode;
+	position?: number;
+	archived?: boolean;
+}
+
+export interface ListCreate extends ContainerCreate {
+	projectId?: number | null;
+}
+
+export interface ListUpdate {
+	title?: string;
+	icon?: string | null;
+	color?: string | null;
+	visibility?: Visibility;
+	defaultView?: ViewMode;
+	projectId?: number | null;
+	position?: number;
+	archived?: boolean;
+}
+
+export const projectsAPI = {
+	create: (body: ProjectCreate) =>
+		api.post<{ project: Container }>('/projects', body).then((r) => r.data.project),
+	update: (id: number, body: ProjectUpdate) =>
+		api.patch<{ project: Container }>(`/projects/${id}`, body).then((r) => r.data.project),
+	remove: (id: number) => api.delete(`/projects/${id}`).then((r) => r.data)
+};
+
+export const listsAPI = {
+	create: (body: ListCreate) =>
+		api.post<{ list: Container }>('/lists', body).then((r) => r.data.list),
+	update: (id: number, body: ListUpdate) =>
+		api.patch<{ list: Container }>(`/lists/${id}`, body).then((r) => r.data.list),
+	remove: (id: number) => api.delete(`/lists/${id}`).then((r) => r.data)
+};
+
+// ---------------------------------------------------------------------------
+// Columns
+// ---------------------------------------------------------------------------
+
+export const columnsAPI = {
+	create: (body: {
+		listId?: number | null;
+		projectId?: number | null;
+		title: string;
+		color?: string | null;
+		wipLimit?: number | null;
+		position?: number;
+	}) => api.post<{ column: Column }>('/columns', body).then((r) => r.data.column),
+	update: (id: number, body: Partial<Pick<Column, 'title' | 'position' | 'wipLimit' | 'color'>>) =>
+		api.patch<{ column: Column }>(`/columns/${id}`, body).then((r) => r.data.column),
+	remove: (id: number) => api.delete(`/columns/${id}`).then((r) => r.data)
+};
+
+// ---------------------------------------------------------------------------
+// Tasks
+// ---------------------------------------------------------------------------
+
+export interface TaskCreate {
+	title: string;
+	listId?: number | null;
+	projectId?: number | null;
+	columnId?: number | null;
+	notes?: string | null;
+	visibility?: Visibility;
+	assignedToUserId?: string | null;
+	priority?: Priority;
+	starred?: boolean;
+	myDayDate?: string | null;
+	dueDate?: string | null;
+	recurrenceRule?: string | null;
+	labels?: string[];
+	position?: number;
+}
+
+export interface TaskUpdate {
+	title?: string;
+	notes?: string | null;
+	visibility?: Visibility;
+	assignedToUserId?: string | null;
+	priority?: Priority;
+	starred?: boolean;
+	myDayDate?: string | null;
+	dueDate?: string | null;
+	recurrenceRule?: string | null;
+	labels?: string[];
+	completed?: boolean;
+	position?: number;
+	listId?: number | null;
+	projectId?: number | null;
+	columnId?: number | null;
+}
+
+export const tasksAPI = {
+	create: (body: TaskCreate) => api.post<{ task: Task }>('/tasks', body).then((r) => r.data.task),
+	update: (id: number, body: TaskUpdate) =>
+		api.patch<{ task: Task }>(`/tasks/${id}`, body).then((r) => r.data.task),
+	remove: (id: number) => api.delete(`/tasks/${id}`).then((r) => r.data)
+};
+
+// ---------------------------------------------------------------------------
+// Subtasks
+// ---------------------------------------------------------------------------
+
+export const subtasksAPI = {
+	create: (taskId: number, body: { title: string; position?: number }) =>
+		api
+			.post<{ subtask: Subtask; task: Task }>(`/tasks/${taskId}/subtasks`, body)
+			.then((r) => r.data),
+	update: (id: number, body: { title?: string; completed?: boolean; position?: number }) =>
+		api.patch<{ subtask: Subtask; task: Task }>(`/subtasks/${id}`, body).then((r) => r.data),
+	remove: (id: number) => api.delete(`/subtasks/${id}`).then((r) => r.data)
+};
+
+// ---------------------------------------------------------------------------
+// The offline outbox
+// ---------------------------------------------------------------------------
+
+export type OutboxOp =
+	| { op: 'task.create'; tempId: number; body: TaskCreate; queuedAt: string }
+	| { op: 'task.update'; id: number; patch: TaskUpdate; queuedAt: string }
+	| { op: 'task.delete'; id: number; queuedAt: string }
+	| { op: 'subtask.create'; tempId: number; taskId: number; title: string; position: number; queuedAt: string }
+	| { op: 'subtask.update'; id: number; patch: { title?: string; completed?: boolean }; queuedAt: string }
+	| { op: 'subtask.delete'; id: number; queuedAt: string };
+
+/** Distributes `Omit` over a union so the op's discriminant survives. */
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+export type NewOutboxOp = DistributiveOmit<OutboxOp, 'queuedAt'>;
+
+/** Number of queued offline writes; the UI shows a badge while it is non-zero. */
+export const outboxCount = writable(0);
+
+export function isOffline(): boolean {
+	return browser && typeof navigator !== 'undefined' && navigator.onLine === false;
+}
+
+function readQueue(): OutboxOp[] {
+	if (!browser) return [];
+	try {
+		const raw = localStorage.getItem(OUTBOX_KEY);
+		return raw ? (JSON.parse(raw) as OutboxOp[]) : [];
+	} catch {
+		return [];
+	}
+}
+
+function writeQueue(queue: OutboxOp[]): void {
+	if (!browser) return;
+	try {
+		if (queue.length === 0) localStorage.removeItem(OUTBOX_KEY);
+		else localStorage.setItem(OUTBOX_KEY, JSON.stringify(queue.slice(-200)));
+	} catch {
+		/* storage unavailable — in-memory only */
+	}
+	outboxCount.set(queue.length);
+}
+
+export function enqueue(op: NewOutboxOp): void {
+	const queue = readQueue();
+	queue.push({ ...op, queuedAt: new Date().toISOString() } as OutboxOp);
+	writeQueue(queue);
+}
+
+/**
+ * Fold a follow-up edit into a task that is still queued for creation, so an
+ * offline "create then check it off" replays as a single create.
+ */
+export function amendQueuedCreate(tempId: number, patch: TaskUpdate): boolean {
+	const queue = readQueue();
+	const idx = queue.findIndex((o) => o.op === 'task.create' && o.tempId === tempId);
+	if (idx === -1) return false;
+	const entry = queue[idx];
+	if (entry.op !== 'task.create') return false;
+	// `completed` is not part of the create body; it maps onto nothing there, so
+	// it is dropped and the later state is represented by the local row only.
+	const { completed, ...rest } = patch;
+	void completed;
+	queue[idx] = { ...entry, body: { ...entry.body, ...rest } };
+	writeQueue(queue);
+	return true;
+}
+
+/** Drop a queued create entirely (the task was deleted before it synced). */
+export function dropQueuedCreate(tempId: number): boolean {
+	const queue = readQueue();
+	const next = queue.filter((o) => !(o.op === 'task.create' && o.tempId === tempId));
+	if (next.length === queue.length) return false;
+	writeQueue(next);
+	return true;
+}
+
+export function refreshOutboxCount(): void {
+	outboxCount.set(readQueue().length);
+}
+
+function mapId(idMap: Map<number, number>, id: number | null | undefined): number | null | undefined {
+	if (id === null || id === undefined) return id;
+	return idMap.get(id) ?? id;
+}
+
+async function replayOp(op: OutboxOp, idMap: Map<number, number>): Promise<void> {
+	switch (op.op) {
+		case 'task.create': {
+			const body: TaskCreate = {
+				...op.body,
+				listId: (mapId(idMap, op.body.listId) as number | null) ?? null,
+				projectId: (mapId(idMap, op.body.projectId) as number | null) ?? null,
+				columnId: (mapId(idMap, op.body.columnId) as number | null) ?? null
+			};
+			const created = await tasksAPI.create(body);
+			idMap.set(op.tempId, created.id);
+			return;
+		}
+		case 'task.update':
+			await tasksAPI.update(mapId(idMap, op.id) as number, op.patch);
+			return;
+		case 'task.delete':
+			await tasksAPI.remove(mapId(idMap, op.id) as number);
+			return;
+		case 'subtask.create': {
+			const res = await subtasksAPI.create(mapId(idMap, op.taskId) as number, {
+				title: op.title,
+				position: op.position
+			});
+			idMap.set(op.tempId, res.subtask.id);
+			return;
+		}
+		case 'subtask.update':
+			await subtasksAPI.update(mapId(idMap, op.id) as number, op.patch);
+			return;
+		case 'subtask.delete':
+			await subtasksAPI.remove(mapId(idMap, op.id) as number);
+			return;
+	}
+}
+
+/**
+ * Replay every queued write, in order. A failing op stays queued (and blocks
+ * the ops behind it, which depend on its id) rather than being dropped.
+ * Returns how many reached the server.
+ */
+export async function flushOutbox(): Promise<number> {
+	const queue = readQueue();
+	outboxCount.set(queue.length);
+	if (queue.length === 0) return 0;
+
+	const idMap = new Map<number, number>();
+	const remaining: OutboxOp[] = [];
+	let synced = 0;
+	let blocked = false;
+
+	for (const op of queue) {
+		if (blocked) {
+			remaining.push(op);
+			continue;
+		}
+		try {
+			await replayOp(op, idMap);
+			synced++;
+		} catch {
+			blocked = true;
+			remaining.push(op);
+		}
+	}
+
+	writeQueue(remaining);
+	return synced;
+}
+
+/**
+ * Flush once on start (awaited before the interval arms), then every 30s and on
+ * the browser's `online` event. Returns the stop function for onDestroy.
+ */
+export function startOutboxSync(onSynced?: () => void | Promise<void>): () => void {
+	if (!browser) return () => {};
+	let stopped = false;
+	let timer: ReturnType<typeof setInterval> | undefined;
+
+	const run = async () => {
+		if (isOffline()) return;
+		const synced = await flushOutbox();
+		if (synced > 0 && onSynced) await onSynced();
+	};
+
+	void (async () => {
+		await run();
+		if (stopped) return;
+		timer = setInterval(() => void run(), 60_000);
+	})();
+
+	const onOnline = () => void run();
+	window.addEventListener('online', onOnline);
+
+	return () => {
+		stopped = true;
+		if (timer) clearInterval(timer);
+		window.removeEventListener('online', onOnline);
+	};
+}

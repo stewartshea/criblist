@@ -1,0 +1,150 @@
+// src/lib/stores/ui.ts — the shell's cross-cutting UI state: which view is
+// selected, the effective List/Board mode, the open Task sheet, the create
+// modal, and the sidebar's responsive state.
+import { writable, readable } from 'svelte/store';
+import { browser } from '$app/environment';
+import type { ContainerKind, SmartView, ViewMode, Visibility } from '$lib/types';
+
+export type Selection =
+	| { kind: 'smart'; id: SmartView }
+	| { kind: 'container'; containerKind: ContainerKind; id: number };
+
+export interface CreateDefaults {
+	kind: ContainerKind;
+	visibility: Visibility;
+}
+
+interface UiState {
+	selection: Selection;
+	/** Effective view for the current container; ignored for smart views. */
+	viewMode: ViewMode;
+	sheetTaskId: number | null;
+	createOpen: boolean;
+	createDefaults: CreateDefaults;
+	mobileNavOpen: boolean;
+	sidebarCollapsed: boolean;
+}
+
+const STORAGE_KEY = 'criblist.ui';
+export const DEFAULT_SELECTION: Selection = { kind: 'smart', id: 'my_day' };
+
+interface Persisted {
+	selection: Selection;
+	viewMode: ViewMode;
+	sidebarCollapsed: boolean;
+}
+
+function readPersisted(): Persisted {
+	const out: Persisted = {
+		selection: DEFAULT_SELECTION,
+		viewMode: 'list',
+		sidebarCollapsed: false
+	};
+	if (!browser) return out;
+	try {
+		const raw = localStorage.getItem(STORAGE_KEY);
+		if (raw) Object.assign(out, JSON.parse(raw));
+	} catch {
+		/* corrupted storage — fall back to defaults */
+	}
+	return out;
+}
+
+const persisted = readPersisted();
+
+export const uiStore = writable<UiState>({
+	selection: persisted.selection,
+	viewMode: persisted.viewMode,
+	sheetTaskId: null,
+	createOpen: false,
+	createDefaults: { kind: 'list', visibility: 'private' },
+	mobileNavOpen: false,
+	sidebarCollapsed: persisted.sidebarCollapsed
+});
+
+function persist(state: UiState): void {
+	if (!browser) return;
+	try {
+		const data: Persisted = {
+			selection: state.selection,
+			viewMode: state.viewMode,
+			sidebarCollapsed: state.sidebarCollapsed
+		};
+		localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+	} catch {
+		/* storage unavailable */
+	}
+}
+
+export const uiActions = {
+	selectSmart(id: SmartView) {
+		uiStore.update((s) => {
+			const next = { ...s, selection: { kind: 'smart' as const, id }, mobileNavOpen: false };
+			persist(next);
+			return next;
+		});
+	},
+	selectContainer(containerKind: ContainerKind, id: number, view?: ViewMode) {
+		uiStore.update((s) => {
+			const next = {
+				...s,
+				selection: { kind: 'container' as const, containerKind, id },
+				viewMode: view ?? s.viewMode,
+				mobileNavOpen: false
+			};
+			persist(next);
+			return next;
+		});
+	},
+	setViewMode(viewMode: ViewMode) {
+		uiStore.update((s) => {
+			const next = { ...s, viewMode };
+			persist(next);
+			return next;
+		});
+	},
+	toggleSidebar() {
+		uiStore.update((s) => {
+			const next = { ...s, sidebarCollapsed: !s.sidebarCollapsed };
+			persist(next);
+			return next;
+		});
+	},
+	openMobileNav() {
+		uiStore.update((s) => ({ ...s, mobileNavOpen: true }));
+	},
+	closeMobileNav() {
+		uiStore.update((s) => ({ ...s, mobileNavOpen: false }));
+	},
+	openSheet(taskId: number) {
+		uiStore.update((s) => ({ ...s, sheetTaskId: taskId }));
+	},
+	closeSheet() {
+		uiStore.update((s) => ({ ...s, sheetTaskId: null }));
+	},
+	openCreate(defaults?: Partial<CreateDefaults>) {
+		uiStore.update((s) => ({
+			...s,
+			createOpen: true,
+			createDefaults: { ...s.createDefaults, ...defaults }
+		}));
+	},
+	closeCreate() {
+		uiStore.update((s) => ({ ...s, createOpen: false }));
+	}
+};
+
+/** Reactive media query — used to switch the sheet/panel presentations. */
+export function mediaQuery(query: string) {
+	return readable(false, (set) => {
+		if (typeof window === 'undefined' || !window.matchMedia) return;
+		const mql = window.matchMedia(query);
+		const handler = () => set(mql.matches);
+		handler();
+		mql.addEventListener('change', handler);
+		return () => mql.removeEventListener('change', handler);
+	});
+}
+
+/** True on `md` and up (Tailwind's `md` breakpoint). */
+export const isDesktop = mediaQuery('(min-width: 768px)');

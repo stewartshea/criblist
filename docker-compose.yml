@@ -1,0 +1,42 @@
+services:
+  api:
+    build:
+      # The root context carries the one lockfile both images install from
+      # (see api/Dockerfile); the Dockerfile stays with its service.
+      context: .
+      dockerfile: api/Dockerfile
+    ports:
+      # 3010 (not 3000) so CribList can run alongside CribTracker on the same host.
+      - "3010:3010"
+    environment:
+      # Encrypted per-family namespaces + registry. No defaults exist.
+      - CRIBLIST_MASTER_KEY=${CRIBLIST_MASTER_KEY:?set CRIBLIST_MASTER_KEY in .env (openssl rand -hex 32)}
+      - CRIBLIST_DATA_DIR=${CRIBLIST_DATA_DIR:-/data}
+      - JWT_SECRET=${JWT_SECRET:?set JWT_SECRET in .env (openssl rand -hex 32)}
+      - PORT=${PORT:-3010}
+      - ADMIN_EMAIL=${ADMIN_EMAIL:-}
+      - SIGNUP_ENABLED=${SIGNUP_ENABLED:-}
+      # Optional CribTracker bridge (low stock / due maintenance -> CribList tasks).
+      - CRIBLIST_BRIDGE_SECRET=${CRIBLIST_BRIDGE_SECRET:-}
+    volumes:
+      # Host folder persists the encrypted namespace DBs (visible, backup-able)
+      - ./data:/data
+    restart: unless-stopped
+
+  web:
+    build:
+      # Same as the api service: root context for the lockfile.
+      context: .
+      dockerfile: web/Dockerfile
+    ports:
+      # 3011 (not 3001) so CribList can run alongside CribTracker on the same host.
+      - "3011:3011"
+    environment:
+      # Separate containers, so the web server proxies browser /api calls to
+      # the api service rather than localhost.
+      - API_PROXY_TARGET=${API_PROXY_TARGET:-http://api:3010}
+      - WEB_PORT=${WEB_PORT:-3011}
+      - ALLOWED_HOSTS=${ALLOWED_HOSTS:-localhost}
+    depends_on:
+      - api
+    restart: unless-stopped

@@ -1,0 +1,5 @@
+# CribList holds private, family-shared lists and boards. Every page sits
+# behind sign-in, so nothing here should be indexed.
+
+User-agent: *
+Disallow: /

@@ -1,0 +1,151 @@
+// The CribList data model shared by the API client, the stores, and the UI.
+// Mirrors the server's camelCase REST shapes one-to-one (see
+// api/src/workspace-core.ts).
+
+export type Visibility = 'private' | 'family';
+
+/** A container is either a Wunderlist "list" or a Trello "project". */
+export type ContainerKind = 'list' | 'project';
+
+/** The default view a container opens in. Lists default to `list`, projects to `board`. */
+export type ViewMode = 'list' | 'board';
+
+export type Priority = 'low' | 'normal' | 'high' | 'urgent';
+
+export type SmartView = 'my_day' | 'starred' | 'inbox' | 'assigned' | 'upcoming';
+
+export interface User {
+	id: string;
+	email: string;
+	firstName: string;
+	lastName: string;
+}
+
+export interface Family {
+	id: string;
+	name?: string;
+	code?: string;
+	role?: string;
+	memberCount?: number;
+}
+
+export interface Member {
+	id: number;
+	name: string;
+	memberType?: string | null;
+	email?: string | null;
+	avatar?: string | null;
+	color?: string | null;
+	/** The account behind this member, when they have signed in. */
+	userId?: string | null;
+	role?: string | null;
+	hasAccount?: boolean;
+}
+
+export interface Column {
+	id: number;
+	listId: number | null;
+	projectId: number | null;
+	title: string;
+	color?: string | null;
+	wipLimit?: number | null;
+	position: number;
+	createdAt?: string | null;
+	/** Set only on optimistic rows that have not reached the server yet. */
+	_pending?: boolean;
+}
+
+export interface Subtask {
+	id: number;
+	taskId: number;
+	title: string;
+	completed: boolean;
+	position: number;
+	createdAt?: string | null;
+	_pending?: boolean;
+}
+
+export interface Task {
+	id: number;
+	/** The list this task lives in; null for a project-only or Inbox task. */
+	listId: number | null;
+	/** The project this task's board belongs to; null for a plain list. */
+	projectId: number | null;
+	columnId: number | null;
+	title: string;
+	notes: string | null;
+	visibility: Visibility;
+	ownerUserId: string;
+	/** A `users.id`, matched against a member's `userId`. */
+	assignedToUserId: string | null;
+	priority: Priority;
+	starred: boolean;
+	/** ISO date (YYYY-MM-DD) the task was added to My Day; null when not. */
+	myDayDate: string | null;
+	/** ISO date (YYYY-MM-DD) or null. */
+	dueDate: string | null;
+	recurrenceRule: string | null;
+	labels: string[];
+	completed: boolean;
+	completedAt: string | null;
+	completedByUserId: string | null;
+	position: number;
+	createdAt: string | null;
+	updatedAt: string | null;
+	subtasks: Subtask[];
+	subtaskCount: number;
+	completedSubtaskCount: number;
+	/** Optimistic rows render dimmed until the server confirms them. */
+	_pending?: boolean;
+}
+
+export interface Container {
+	id: number;
+	kind: ContainerKind;
+	title: string;
+	description: string | null;
+	icon: string | null;
+	color: string | null;
+	visibility: Visibility;
+	defaultView: ViewMode;
+	/** For lists nested inside a project; null for a top-level list. */
+	projectId: number | null;
+	ownerUserId: string;
+	position: number;
+	columns: Column[];
+	createdAt?: string | null;
+	updatedAt?: string | null;
+	_pending?: boolean;
+}
+
+export interface Counts {
+	inbox: number;
+	myDay: number;
+	starred: number;
+	assignedToMe: number;
+	upcoming: number;
+	completed: number;
+}
+
+export const DEFAULT_LIST_COLUMNS = ['To Do', 'Doing', 'Done'] as const;
+export const DEFAULT_PROJECT_COLUMNS = ['To Do', 'In Progress', 'Blocked', 'Done'] as const;
+
+export function initialsOf(name: string): string {
+	const parts = name.trim().split(/\s+/).filter(Boolean);
+	if (parts.length === 0) return '?';
+	if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+	return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
+/** Today as YYYY-MM-DD in the browser's local timezone. */
+export function todayIso(): string {
+	const d = new Date();
+	return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+}
+
+let tempCounter = 0;
+/** A stable, negative id for optimistic rows created before the server replies. */
+export function localId(): number {
+	tempCounter += 1;
+	return -(Math.floor(Math.random() * 1_000_000) * 1_000_000 + tempCounter);
+}

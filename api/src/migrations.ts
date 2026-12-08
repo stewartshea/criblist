@@ -1,0 +1,247 @@
+// migrations.ts
+// The versioned DDL history of both databases: the instance registry DB
+// (routing + instance settings) and the family namespace DB (all workspace
+// data: projects, lists, kanban columns, tasks, subtasks). Pure data, read
+// once — applied by runMigrations from namespaces.ts.
+import type { Migration } from './db-core';
+
+// ---------------------------------------------------------------------------
+// Registry DB — global control plane shared by every family namespace.
+// ---------------------------------------------------------------------------
+export const REGISTRY_MIGRATIONS: Migration[] = [
+  {
+    version: 1,
+    name: 'registry-v1',
+    sql: `
+      CREATE TABLE IF NOT EXISTS families (
+        family_id   TEXT PRIMARY KEY,
+        name        TEXT NOT NULL,
+        family_code TEXT UNIQUE,
+        status      TEXT NOT NULL DEFAULT 'active',
+        created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+        updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+      );
+      CREATE TABLE IF NOT EXISTS user_routing (
+        id                   TEXT PRIMARY KEY,
+        email                TEXT NOT NULL UNIQUE,
+        family_id            TEXT NOT NULL REFERENCES families(family_id),
+        user_id              TEXT NOT NULL,
+        role                 TEXT NOT NULL DEFAULT 'member',
+        is_platform_admin    INTEGER NOT NULL DEFAULT 0,
+        verification_token   TEXT,
+        verification_expires TEXT,
+        reset_token          TEXT,
+        reset_expires        TEXT,
+        last_login_at        TEXT,
+        created_at           TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+        updated_at           TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_user_routing_family ON user_routing(family_id);
+      CREATE TABLE IF NOT EXISTS app_settings (
+        id                 INTEGER PRIMARY KEY CHECK (id = 1),
+        signup_enabled     INTEGER NOT NULL DEFAULT 1,
+        instance_name      TEXT,
+        updated_at         TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+      );
+    `,
+  },
+  {
+    // MCP agent access tokens. A token is a *personal* bearer credential: it
+    // resolves to exactly one (family_id, user_id) so an MCP tool call acts as
+    // that user and inherits the very same privacy boundary the web app
+    // enforces — `visibility = 'family' OR owner_user_id = <user_id>`.
+    //
+    // It lives in the registry rather than a family database because it is
+    // routing data (token_hash -> family + user), the same kind of control-plane
+    // row as user_routing, and a presented token must resolve *before* any
+    // family file is opened. Only the SHA-256 hash is stored; the plaintext
+    // (`cl_mcp_…`) is returned once at creation and never persisted or logged.
+    //
+    // `scopes` is a comma list of `read` / `write`; `allow_private` lets the
+    // owner mint a token that can only touch family-shared items.
+    version: 2,
+    name: 'registry-mcp-tokens',
+    sql: `
+      CREATE TABLE IF NOT EXISTS mcp_tokens (
+        id            TEXT PRIMARY KEY,
+        family_id     TEXT NOT NULL REFERENCES families(family_id),
+        user_id       TEXT NOT NULL,
+        name          TEXT,
+        token_hash    TEXT NOT NULL UNIQUE,
+        token_prefix  TEXT NOT NULL,
+        scopes        TEXT NOT NULL DEFAULT 'read,write',
+        allow_private INTEGER NOT NULL DEFAULT 1,
+        last_used_at  TEXT,
+        expires_at    TEXT,
+        revoked_at    TEXT,
+        created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_mcp_tokens_family ON mcp_tokens(family_id);
+      CREATE INDEX IF NOT EXISTS idx_mcp_tokens_user ON mcp_tokens(family_id, user_id);
+    `,
+  },
+];
+
+// ---------------------------------------------------------------------------
+// Family namespace DB — one encrypted file per family.
+// ---------------------------------------------------------------------------
+export const FAMILY_MIGRATIONS: Migration[] = [
+  {
+    version: 1,
+    name: 'family-v1',
+    sql: `
+      CREATE TABLE IF NOT EXISTS households (
+        id         INTEGER PRIMARY KEY,
+        name       TEXT NOT NULL,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+      );
+
+      CREATE TABLE IF NOT EXISTS users (
+        id             TEXT PRIMARY KEY,
+        email          TEXT UNIQUE NOT NULL,
+        password_hash  TEXT NOT NULL,
+        first_name     TEXT NOT NULL,
+        last_name      TEXT NOT NULL,
+        email_verified INTEGER DEFAULT 0,
+        created_at     TEXT DEFAULT CURRENT_TIMESTAMP,
+        updated_at     TEXT DEFAULT CURRENT_TIMESTAMP
+      );
+
+      CREATE TABLE IF NOT EXISTS user_households (
+        user_id      TEXT,
+        household_id INTEGER,
+        role         TEXT DEFAULT 'member',
+        created_at   TEXT DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (user_id) REFERENCES users(id),
+        FOREIGN KEY (household_id) REFERENCES households(id),
+        UNIQUE(user_id, household_id)
+      );
+
+      -- A profile for a person in the family. Distinct from an account (users):
+      -- a family member may or may not have signed in, and an account may be
+      -- linked to a member profile. Tasks can be assigned to a member.
+      CREATE TABLE IF NOT EXISTS family_members (
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        household_id INTEGER NOT NULL,
+        name         TEXT NOT NULL,
+        member_type  TEXT NOT NULL DEFAULT 'adult',
+        email        TEXT,
+        avatar       TEXT,
+        color        TEXT,
+        user_id      TEXT,
+        created_at   TEXT DEFAULT CURRENT_TIMESTAMP,
+        updated_at   TEXT DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (household_id) REFERENCES households(id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_family_members_household ON family_members(household_id);
+
+      -- Pending invitations to join this family. The token is globally unique
+      -- so the join flow can resolve it without knowing the family first.
+      CREATE TABLE IF NOT EXISTS family_invitations (
+        id              INTEGER PRIMARY KEY AUTOINCREMENT,
+        family_id       INTEGER NOT NULL DEFAULT 1,
+        email           TEXT NOT NULL,
+        inviter_user_id TEXT,
+        token           TEXT UNIQUE NOT NULL,
+        status          TEXT DEFAULT 'pending',
+        created_at      TEXT DEFAULT CURRENT_TIMESTAMP,
+        accepted_at     TEXT,
+        UNIQUE(family_id, email)
+      );
+
+      -- A project is a container of kanban lists/columns. Visibility decides
+      -- who can see it: 'family' is shared with everyone in the family,
+      -- 'private' is visible only to owner_user_id.
+      CREATE TABLE IF NOT EXISTS projects (
+        id             INTEGER PRIMARY KEY AUTOINCREMENT,
+        title          TEXT NOT NULL,
+        description    TEXT,
+        icon           TEXT,
+        color          TEXT,
+        visibility     TEXT NOT NULL DEFAULT 'family' CHECK (visibility IN ('private', 'family')),
+        owner_user_id  TEXT NOT NULL,
+        default_view   TEXT NOT NULL DEFAULT 'board' CHECK (default_view IN ('list', 'board')),
+        archived_at    TEXT,
+        position       INTEGER NOT NULL DEFAULT 0,
+        created_at     TEXT,
+        updated_at     TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_projects_visibility ON projects(visibility, owner_user_id);
+
+      -- A list belongs to a project OR stands alone (a Wunderlist-style list
+      -- such as "Groceries"). project_id is therefore nullable.
+      CREATE TABLE IF NOT EXISTS lists (
+        id             INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id     INTEGER REFERENCES projects(id) ON DELETE CASCADE,
+        title          TEXT NOT NULL,
+        icon           TEXT,
+        color          TEXT,
+        visibility     TEXT NOT NULL DEFAULT 'family' CHECK (visibility IN ('private', 'family')),
+        owner_user_id  TEXT NOT NULL,
+        default_view   TEXT NOT NULL DEFAULT 'list' CHECK (default_view IN ('list', 'board')),
+        archived_at    TEXT,
+        position       INTEGER NOT NULL DEFAULT 0,
+        created_at     TEXT,
+        updated_at     TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_lists_visibility ON lists(visibility, owner_user_id);
+      CREATE INDEX IF NOT EXISTS idx_lists_project ON lists(project_id);
+
+      -- Kanban columns. At least one of list_id / project_id is set. Every
+      -- project/list gets default columns on creation (To Do / Doing / Done).
+      CREATE TABLE IF NOT EXISTS board_columns (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        list_id     INTEGER REFERENCES lists(id) ON DELETE CASCADE,
+        project_id  INTEGER REFERENCES projects(id) ON DELETE CASCADE,
+        title       TEXT NOT NULL,
+        color       TEXT,
+        wip_limit   INTEGER,
+        position    INTEGER NOT NULL DEFAULT 0,
+        created_at  TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_board_columns_list ON board_columns(list_id);
+      CREATE INDEX IF NOT EXISTS idx_board_columns_project ON board_columns(project_id);
+
+      -- Tasks. list_id and project_id are both nullable so a task can live in
+      -- a project with no list, or in the personal Inbox (neither set).
+      CREATE TABLE IF NOT EXISTS tasks (
+        id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+        list_id              INTEGER REFERENCES lists(id) ON DELETE CASCADE,
+        project_id           INTEGER REFERENCES projects(id) ON DELETE CASCADE,
+        column_id            INTEGER REFERENCES board_columns(id) ON DELETE SET NULL,
+        title                TEXT NOT NULL,
+        notes                TEXT,
+        visibility           TEXT NOT NULL DEFAULT 'family' CHECK (visibility IN ('private', 'family')),
+        owner_user_id        TEXT NOT NULL,
+        assigned_to_user_id  TEXT,
+        priority             TEXT NOT NULL DEFAULT 'normal' CHECK (priority IN ('low', 'normal', 'high', 'urgent')),
+        starred              INTEGER NOT NULL DEFAULT 0,
+        my_day_date          TEXT,
+        due_date             TEXT,
+        recurrence_rule      TEXT,
+        labels_json          TEXT NOT NULL DEFAULT '[]',
+        completed            INTEGER NOT NULL DEFAULT 0,
+        completed_at         TEXT,
+        completed_by_user_id TEXT,
+        position             INTEGER NOT NULL DEFAULT 0,
+        created_at           TEXT,
+        updated_at           TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_tasks_visibility ON tasks(visibility, owner_user_id);
+      CREATE INDEX IF NOT EXISTS idx_tasks_list ON tasks(list_id);
+      CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project_id);
+      CREATE INDEX IF NOT EXISTS idx_tasks_column ON tasks(column_id);
+
+      CREATE TABLE IF NOT EXISTS subtasks (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        task_id    INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        title      TEXT NOT NULL,
+        completed  INTEGER NOT NULL DEFAULT 0,
+        position   INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_subtasks_task ON subtasks(task_id);
+    `,
+  },
+];

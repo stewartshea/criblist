@@ -1,0 +1,83 @@
+name: CI
+
+# The whole test surface, on every pull request and every push to main:
+#   - api   — the Vitest suite (routes, tenancy, visibility, crypto)
+#   - web   — svelte-check (types) and a production build
+#   - site  — the Astro/Starlight docs build
+#
+# They are separate jobs so a docs typo and a failing API test are two
+# different red X's, and a fork PR still gets the full signal.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  api:
+    name: API tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # vitest sets NODE_ENV=test and api/src/test/setup.ts pins the master key,
+      # JWT secret, and a throwaway data dir, so no secrets are needed here.
+      - name: Run Vitest
+        run: npm test --workspace api
+
+  web:
+    name: Web check & build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type-check (svelte-check)
+        run: npm run check --workspace web
+
+      - name: Build
+        run: npm run build --workspace web
+
+  site:
+    name: Docs site build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+
+      - name: Install dependencies
+        working-directory: site
+        run: npm ci
+
+      - name: Build
+        working-directory: site
+        run: npm run build

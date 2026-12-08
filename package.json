@@ -1,0 +1,38 @@
+{
+  "name": "criblist",
+  "version": "0.1.0",
+  "description": "Self-hosted, encrypted lists and Kanban boards for home and family: Wunderlist-style lists plus Trello-style project boards, private or shared",
+  "private": true,
+  "workspaces": [
+    "api",
+    "web"
+  ],
+  "scripts": {
+    "dev": "docker-compose up",
+    "build": "docker-compose build",
+    "start": "docker-compose up -d",
+    "test": "npm run test --workspaces --if-present",
+    "prepare": "node scripts/setup-git-hooks.mjs",
+    "seed:test": "task seed:test"
+  },
+  "keywords": [
+    "lists",
+    "kanban",
+    "todo",
+    "tasks",
+    "wunderlist",
+    "trello",
+    "family",
+    "self-hosted"
+  ],
+  "author": "Stewart Shea",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/stewartshea/criblist.git"
+  },
+  "bugs": {
+    "url": "https://github.com/stewartshea/criblist/issues"
+  },
+  "homepage": "https://github.com/stewartshea/criblist#readme"
+}

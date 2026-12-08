@@ -1,0 +1,14 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Ask a question / chat with us
+    url: https://discord.gg/3jHqNgrxWF
+    about: The fastest place to ask a question or float an idea is the community Discord.
+  - name: Read the documentation
+    url: https://stewartshea.github.io/criblist/
+    about: Installation, the user guide, configuration, the security model, and the MCP agent server.
+  - name: Browse discussions
+    url: https://github.com/stewartshea/criblist/discussions
+    about: Longer-form ideas and design conversations that are not yet a concrete request.
+  - name: Report a security vulnerability
+    url: https://github.com/stewartshea/criblist/security/advisories/new
+    about: Please report vulnerabilities privately, never as a public issue.
