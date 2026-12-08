@@ -3,6 +3,7 @@
 	// "Lists" and "Projects" open a quick picker so the user never has to dig
 	// through the drawer; "Space" opens the full workspace switcher drawer.
 	import { Sun, Star, ListChecks, KanbanSquare, LayoutGrid, Plus, Lock, Users } from 'lucide-svelte';
+	import { goto } from '$app/navigation';
 	import { appStore, privateContainers, familyContainers } from '$lib/stores/app';
 	import { uiStore, uiActions } from '$lib/stores/ui';
 	import { containerTitle } from '$lib/format';
@@ -27,9 +28,19 @@
 		return $uiStore.selection.containerKind === kind;
 	}
 
+	// The workspace is at `/`; leave `/settings` (or any other route) so the
+	// selection is visible rather than applied behind the current page.
+	function goWorkspace() {
+		if (typeof window !== 'undefined' && window.location.pathname !== '/') goto('/');
+	}
+	function selectSmartAndGo(id: SmartView) {
+		uiActions.selectSmart(id);
+		goWorkspace();
+	}
 	function pick(c: Container) {
 		uiActions.selectContainer(c.kind, c.id, c.defaultView);
 		picker = null;
+		goWorkspace();
 	}
 	function createIn(visibility: 'private' | 'family') {
 		uiActions.openCreate({ visibility, kind: picker === 'projects' ? 'project' : 'list' });
@@ -50,7 +61,7 @@
 		<button
 			type="button"
 			class="flex flex-col items-center justify-center gap-1 h-full min-h-[48px]"
-			on:click={() => uiActions.selectSmart('my_day')}
+			on:click={() => selectSmartAndGo('my_day')}
 			aria-current={smartActive('my_day') ? 'page' : undefined}
 		>
 			<span class="flex items-center justify-center w-11 h-8 rounded-full transition-colors {smartActive('my_day') ? 'bg-primary text-on-primary shadow-sm' : 'text-ink-soft'}">
@@ -86,7 +97,7 @@
 		<button
 			type="button"
 			class="flex flex-col items-center justify-center gap-1 h-full min-h-[48px]"
-			on:click={() => uiActions.selectSmart('starred')}
+			on:click={() => selectSmartAndGo('starred')}
 			aria-current={smartActive('starred') ? 'page' : undefined}
 		>
 			<span class="flex items-center justify-center w-11 h-8 rounded-full transition-colors {smartActive('starred') ? 'bg-primary text-on-primary shadow-sm' : 'text-ink-soft'}">

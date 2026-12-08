@@ -1,8 +1,19 @@
 <script lang="ts">
 	// The main workspace: a smart view, or a selected List / Project shown as a
 	// Wunderlist checklist OR a Trello Kanban board via the header switcher.
-	import { MoreHorizontal, Pencil, Trash2, Plus, Lock, Users, ListChecks, KanbanSquare } from 'lucide-svelte';
-	import { uiStore, uiActions } from '$lib/stores/ui';
+	import {
+		MoreHorizontal,
+		Pencil,
+		Trash2,
+		Plus,
+		Lock,
+		Users,
+		ListChecks,
+		KanbanSquare,
+		Maximize2,
+		Minimize2
+	} from 'lucide-svelte';
+	import { uiStore, uiActions, isDesktop } from '$lib/stores/ui';
 	import {
 		appStore,
 		containerActions,
@@ -31,6 +42,9 @@
 	$: smart = selection.kind === 'smart' ? selection.id : null;
 	$: container = selection.kind === 'container' ? containerById($appStore, selection.id, selection.containerKind) : null;
 	$: viewMode = $uiStore.viewMode;
+	// Mobile always shows the list: a Kanban board needs a pointer and width to
+	// be usable, so a phone defaults to the Wunderlist checklist instead.
+	$: effectiveView = $isDesktop ? viewMode : 'list';
 	$: smartList = smart ? $smartTasks[smart] : [];
 	$: containerTasks = container ? tasksForContainer($appStore, container) : [];
 	$: openCount = containerTasks.filter((t) => !t.completed).length;
@@ -98,15 +112,34 @@
 			</p>
 		</div>
 		<div class="ml-auto flex items-center gap-2">
-			<SegmentedControl
-				ariaLabel="View"
-				value={viewMode}
-				options={[
-					{ value: 'list', label: 'List', icon: ListChecks },
-					{ value: 'board', label: 'Board', icon: KanbanSquare }
-				]}
-				onChange={setView}
-			/>
+			<!-- List/Board is a desktop-only choice; on a phone the list is the only view. -->
+			<div class="hidden md:block">
+				<SegmentedControl
+					ariaLabel="View"
+					value={viewMode}
+					options={[
+						{ value: 'list', label: 'List', icon: ListChecks },
+						{ value: 'board', label: 'Board', icon: KanbanSquare }
+					]}
+					onChange={setView}
+				/>
+			</div>
+			{#if effectiveView === 'board'}
+				<button
+					type="button"
+					class="hidden h-9 w-9 items-center justify-center rounded-full text-ink-soft hover:bg-surface2 hover:text-ink md:flex"
+					aria-label={$uiStore.wideView ? 'Collapse board width' : 'Expand board width'}
+					aria-pressed={$uiStore.wideView}
+					title={$uiStore.wideView ? 'Collapse board' : 'Expand board'}
+					on:click={() => uiActions.toggleWide()}
+				>
+					{#if $uiStore.wideView}
+						<Minimize2 size={18} strokeWidth={2.2} />
+					{:else}
+						<Maximize2 size={18} strokeWidth={2.2} />
+					{/if}
+				</button>
+			{/if}
 			<div class="relative">
 				<button
 					type="button"
@@ -133,7 +166,7 @@
 		</div>
 	</header>
 
-	{#if viewMode === 'board'}
+	{#if effectiveView === 'board'}
 		<KanbanBoard {container} tasks={containerTasks} />
 	{:else}
 		<ListView tasks={containerTasks} {container} groupByColumn={container.kind === 'project'} emptyText="No tasks yet — add one above." />

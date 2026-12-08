@@ -23,6 +23,8 @@ interface UiState {
 	createDefaults: CreateDefaults;
 	mobileNavOpen: boolean;
 	sidebarCollapsed: boolean;
+	/** When true, the content column drops its max-width cap (a wide Kanban board). */
+	wideView: boolean;
 }
 
 const STORAGE_KEY = 'criblist.ui';
@@ -59,7 +61,9 @@ export const uiStore = writable<UiState>({
 	createOpen: false,
 	createDefaults: { kind: 'list', visibility: 'private' },
 	mobileNavOpen: false,
-	sidebarCollapsed: persisted.sidebarCollapsed
+	sidebarCollapsed: persisted.sidebarCollapsed,
+	// Session-only (not persisted): a fresh load always starts capped.
+	wideView: false
 });
 
 function persist(state: UiState): void {
@@ -79,7 +83,13 @@ function persist(state: UiState): void {
 export const uiActions = {
 	selectSmart(id: SmartView) {
 		uiStore.update((s) => {
-			const next = { ...s, selection: { kind: 'smart' as const, id }, mobileNavOpen: false };
+			// Smart views are always lists, so drop out of the wide board layout.
+			const next = {
+				...s,
+				selection: { kind: 'smart' as const, id },
+				mobileNavOpen: false,
+				wideView: false
+			};
 			persist(next);
 			return next;
 		});
@@ -109,6 +119,9 @@ export const uiActions = {
 			persist(next);
 			return next;
 		});
+	},
+	toggleWide() {
+		uiStore.update((s) => ({ ...s, wideView: !s.wideView }));
 	},
 	openMobileNav() {
 		uiStore.update((s) => ({ ...s, mobileNavOpen: true }));

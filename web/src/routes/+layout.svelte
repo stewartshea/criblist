@@ -89,6 +89,13 @@
 		goto('/');
 	}
 
+	// The workspace lives at `/`; any other route (notably `/settings`) must be
+	// left when the sidebar picks a smart view or container, so the selection is
+	// actually visible instead of being applied behind the settings page.
+	function goToWorkspace() {
+		if (path !== '/') goto('/');
+	}
+
 	$: standalone = path === '/login' || path === '/join';
 </script>
 
@@ -106,7 +113,7 @@
 	</div>
 {:else}
 	<header class="sticky top-0 z-40 border-b border-on-primary/10 bg-primary shadow-sm">
-		<div class="mx-auto flex max-w-6xl items-center gap-2 px-3 py-2.5 md:gap-3">
+		<div class="mx-auto flex items-center gap-2 px-3 py-2.5 md:gap-3 {$uiStore.wideView ? 'max-w-none' : 'max-w-6xl'}">
 			<button
 				type="button"
 				class="flex h-11 w-11 items-center justify-center rounded-full text-on-primary hover:bg-on-primary/10 md:hidden"
@@ -207,10 +214,10 @@
 		</div>
 	{/if}
 
-	<div class="mx-auto flex max-w-6xl gap-6 px-3 py-4">
+	<div class="mx-auto flex gap-6 px-3 py-4 {$uiStore.wideView ? 'max-w-none' : 'max-w-6xl'}">
 		<aside class="hidden shrink-0 md:block {$uiStore.sidebarCollapsed ? 'w-16' : 'w-64'}">
 			<div class="sticky top-20 max-h-[calc(100dvh-6rem)] overflow-y-auto rounded-2xl border border-line-soft bg-surface">
-				<Sidebar collapsed={$uiStore.sidebarCollapsed} />
+				<Sidebar collapsed={$uiStore.sidebarCollapsed} onGoWorkspace={goToWorkspace} />
 			</div>
 		</aside>
 		<main class="min-w-0 flex-1 pb-24 md:pb-4">
@@ -229,7 +236,7 @@
 				class="absolute inset-y-0 left-0 w-72 max-w-[85vw] border-r border-line-soft bg-surface shadow-soft"
 				in:fly={{ x: -300, duration: 200 }}
 			>
-				<Sidebar onNavigate={() => uiActions.closeMobileNav()} />
+				<Sidebar onGoWorkspace={goToWorkspace} onNavigate={() => uiActions.closeMobileNav()} />
 			</div>
 		</div>
 	{/if}

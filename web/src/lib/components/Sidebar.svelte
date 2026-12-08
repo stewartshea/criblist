@@ -11,7 +11,14 @@
 	import type { Container, SmartView, Visibility } from '$lib/types';
 
 	export let collapsed = false;
+	/** Called after any sidebar action — used to close the mobile drawer. */
 	export let onNavigate: () => void = () => {};
+	/**
+	 * Called when a smart view / container is picked (or a new one is started):
+	 * the workspace lives at `/`, so the layout uses this to leave `/settings`
+	 * (or any other route) so the picked view is actually shown.
+	 */
+	export let onGoWorkspace: () => void = () => {};
 
 	const smartViews: { id: SmartView; label: string; icon: IconComponent }[] = [
 		{ id: 'my_day', label: 'My Day', icon: SMART_VIEW_ICONS.my_day },
@@ -41,14 +48,17 @@
 	}
 	function selectSmart(id: SmartView) {
 		uiActions.selectSmart(id);
+		onGoWorkspace();
 		onNavigate();
 	}
 	function selectContainer(c: Container) {
 		uiActions.selectContainer(c.kind, c.id, c.defaultView);
+		onGoWorkspace();
 		onNavigate();
 	}
 	function newContainer(kind: 'list' | 'project', visibility: Visibility) {
 		uiActions.openCreate({ kind, visibility });
+		onGoWorkspace();
 		onNavigate();
 	}
 
