@@ -99,17 +99,34 @@
 	--sl-color-gray-3: #7d695f;
 	--sl-color-gray-4: #b5a395;
 	--sl-color-gray-5: #e4dacb;
-	--sl-color-gray-6: #ece5d8; /* nav + sidebar */
+	--sl-color-gray-6: #ece5d8; /* sidebar */
+	--sl-color-gray-7: #fffdf9; /* top nav bar */
 
 	--sl-color-accent-high: #1f5e56; /* crib teal: ~7.5:1 on warm sand */
 	--sl-color-accent: #1f5e56;
 	--sl-color-accent-low: #faf0d7; /* warm sunbeam soft fill */
 
 	--ct-card: #fffdf9;
+	--ct-card-shadow: 0 4px 14px rgb(36 27 24 / 0.055), 0 1px 2px rgb(36 27 24 / 0.035);
+	--ct-ink: #241b18;
+	--ct-ink-soft: #6e5b52;
+	--ct-page: #f4efe6;
+	--ct-surface: #fffdf9;
+	--ct-primary: #1f5e56;
+	--ct-primary-hover: #174a44;
 	--ct-accent: #1f5e56;
+	--ct-accent-soft: #faf0d7;
 	--ct-teal: #2f8f83;
+	--ct-line: #ccbfae;
+	--ct-line-soft: #e4dacb;
 	--ct-link: #1f5e56;
 	--ct-link-hover: #174a44;
+	--ct-alert: #e76f51;
+}
+
+::selection {
+	background: var(--sl-color-accent-high);
+	color: var(--sl-color-black);
 }
 
 /* --------------------------------------------------------- brand type --- */

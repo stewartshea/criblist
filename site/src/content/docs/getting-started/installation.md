@@ -4,8 +4,8 @@ description: Get CribList running locally or on a server with Docker Compose.
 ---
 
 CribList ships as **two containers** — `api` and `web` — plus a data volume.
-There is no external database service to install, and no account to create
-before you can try it.
+There is no external database service to install, and no third-party account
+or API key to set up before you start.
 
 ## Requirements
 
