@@ -1,11 +1,10 @@
 name: Build and deploy CribList site
 
 # Builds the Astro/Starlight docs on every pull request that touches it, and
-# publishes to GitHub Pages on a push to main. The site is served as a GitHub
-# Pages **project** site at stewartshea.github.io/criblist, so it is built with
-# a `/criblist` base. Point it at a custom domain by setting the repository
-# variable `SITE_BASE` to `/` and `SITE_URL` to the origin (for example
-# `https://criblist.example.com`) — no code change required.
+# publishes to GitHub Pages on a push to main. The site is served from its own
+# domain (www.criblist.ca — see the `CNAME` file at the repo root), so it is
+# built at the root with root-relative asset URLs. Override the `SITE_BASE` /
+# `SITE_URL` repository variables to publish elsewhere.
 
 on:
   workflow_dispatch:
@@ -51,10 +50,10 @@ jobs:
       - name: Build
         working-directory: site
         env:
-          # Default to the GitHub Pages project site. Override both with
-          # repository variables to publish at a custom domain.
-          SITE_BASE: ${{ vars.SITE_BASE || '/criblist' }}
-          SITE_URL: ${{ vars.SITE_URL || 'https://stewartshea.github.io/criblist' }}
+          # Published at www.criblist.ca (see the root CNAME). Override with
+          # repository variables to publish elsewhere.
+          SITE_BASE: ${{ vars.SITE_BASE || '/' }}
+          SITE_URL: ${{ vars.SITE_URL || 'https://www.criblist.ca' }}
         run: npm run build
 
       - name: Upload Pages artifact
