@@ -112,6 +112,45 @@ function taskMatchesQuery(task: RouteTask, query: string): boolean {
 }
 
 // ---------------------------------------------------------------------------
+// Resources
+// ---------------------------------------------------------------------------
+
+/**
+ * `criblist://family/export` — the family's visible data as JSON, the same
+ * payload as Settings → Data → Export. It goes through the export route, so the
+ * token's user decides the visibility filter; an agent never sees more than the
+ * person whose token it holds.
+ */
+export function registerResources(server: McpServer, ctx: ToolContext): void {
+  server.registerResource(
+    'family-export',
+    'criblist://family/export',
+    {
+      title: 'Family export',
+      description:
+        "The whole family's visible data as JSON, filtered by the caller's visibility — the same payload as Settings → Data → Export.",
+      mimeType: 'application/json',
+    },
+    async (uri) => {
+      const payload = await callFamilyRoute({
+        ...ctx,
+        path: `/api/v1/families/${ctx.familyId}/export`,
+        tool: 'family_export',
+      });
+      return {
+        contents: [
+          {
+            uri: uri.href,
+            mimeType: 'application/json',
+            text: JSON.stringify(payload, null, 2),
+          },
+        ],
+      };
+    },
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Registration
 // ---------------------------------------------------------------------------
 

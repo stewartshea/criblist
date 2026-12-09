@@ -12,6 +12,7 @@ import { ensureRegistry, getFamilyClient, removeFamily } from '../namespaces';
 import { getAppSettings, sendMail, smtpConfigured, baseUrl } from '../mail';
 import { renderFamilyInviteEmail } from '../mail-templates';
 import { jwtSecret, type AuthEnv } from '../auth';
+import { buildFamilyExport, familyExportSchema, restoreFamily } from '../family-export';
 
 const familyRoutes = new Hono<AuthEnv>();
 
@@ -324,6 +325,70 @@ familyRoutes.post('/join', zValidator('json', joinSchema), async (c) => {
   });
 
   return c.json({ ...accept, token: signToken(userId, me.email, familyId, 'member') });
+});
+
+// ---------------------------------------------------------------------------
+// Bulk data escape hatch — export / restore one family as JSON.
+//
+// The route is the authorization boundary: `requireAuth` has already bound the
+// request to the JWT's family namespace, and `:id` must match that family, so a
+// caller can never reach another family's data by editing the path.
+// ---------------------------------------------------------------------------
+
+// GET /:id/export — the family's workspace as JSON. Any member may export, but
+// only an owner/admin gets other members' private rows: everyone else is scoped
+// to `visibility = 'family' OR owner_user_id = <userId>`.
+familyRoutes.get('/:id/export', async (c) => {
+  const db = c.get('db');
+  const userId = c.get('userId');
+  const familyId = c.get('familyId');
+  if (c.req.param('id') !== familyId) return c.json({ error: 'Family not found' }, 404);
+
+  const role = await familyRole(db, userId);
+  const includePrivate = role === 'owner' || role === 'admin';
+
+  const registry = await ensureRegistry();
+  const fam = await registry.execute({
+    sql: 'SELECT name FROM families WHERE family_id = ? LIMIT 1',
+    args: [familyId],
+  });
+  const familyName = (fam.rows[0]?.name as string | undefined) ?? null;
+
+  const payload = await buildFamilyExport(db, {
+    familyId,
+    userId,
+    includePrivate,
+    familyName,
+  });
+
+  const stamp = new Date().toISOString().slice(0, 10);
+  c.header('Content-Disposition', `attachment; filename="criblist-${familyId}-${stamp}.json"`);
+  c.get('log').info('family exported', {
+    event: 'family_export',
+    scope: payload.scope,
+    tasks: payload.counts.tasks,
+  });
+  return c.json(payload);
+});
+
+// POST /:id/restore — replace the family's workspace from a JSON export. Owner
+// or admin only: a restore re-applies the payload's `visibility`/`owner_user_id`
+// rows, so it can both widen and remove what a caller can see.
+familyRoutes.post('/:id/restore', zValidator('json', familyExportSchema), async (c) => {
+  const db = c.get('db');
+  const userId = c.get('userId');
+  const familyId = c.get('familyId');
+  if (c.req.param('id') !== familyId) return c.json({ error: 'Family not found' }, 404);
+
+  const role = await familyRole(db, userId);
+  if (role !== 'owner' && role !== 'admin') {
+    return c.json({ error: 'Owner or admin required' }, 403);
+  }
+
+  const payload = c.req.valid('json');
+  const restored = await restoreFamily(db, payload, { userId });
+  c.get('log').info('family restored from JSON', { event: 'family_restore', ...restored });
+  return c.json({ message: 'Family restored', restored });
 });
 
 export { familyRoutes };

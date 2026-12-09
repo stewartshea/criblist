@@ -8,7 +8,7 @@
 	import { notify, fail } from '$lib/stores/feedback';
 	import ThemePicker from '$lib/components/ThemePicker.svelte';
 	import AdminPanel from '$lib/components/AdminPanel.svelte';
-	import { Copy, LogOut, RefreshCw, Mail, UserPlus, Check, KeyRound, Trash2, Shield } from 'lucide-svelte';
+	import { Copy, LogOut, RefreshCw, Mail, UserPlus, Check, KeyRound, Trash2, Shield, DatabaseBackup, Upload } from 'lucide-svelte';
 	import type { Invitation, McpToken } from '$lib/api';
 
 	let invitations: Invitation[] = [];
@@ -29,6 +29,10 @@
 	let newToken: string | null = null;
 	let copiedToken = false;
 	let copiedConfig = false;
+
+	// ── Data (export / restore) ──────────────────────────────────────────────
+	let exporting = false;
+	let restoring = false;
 
 	$: mcpOrigin = browser ? window.location.origin : 'http://localhost:3011';
 	$: mcpConfig = newToken
@@ -173,6 +177,51 @@
 			return new Date(value).toLocaleDateString();
 		} catch {
 			return value;
+		}
+	}
+
+	async function exportData() {
+		if (!family?.id) return;
+		exporting = true;
+		try {
+			const data = await familiesAPI.exportData(family.id);
+			const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+			const url = URL.createObjectURL(blob);
+			const a = document.createElement('a');
+			a.href = url;
+			a.download = `criblist-${family.id}-${data.exportedAt.slice(0, 10)}.json`;
+			a.click();
+			URL.revokeObjectURL(url);
+			notify(`Exported ${data.counts.tasks} tasks and ${data.counts.lists} lists.`);
+		} catch {
+			fail('Could not export the family data.');
+		} finally {
+			exporting = false;
+		}
+	}
+
+	async function restoreData(event: Event) {
+		const input = event.target as HTMLInputElement;
+		const file = input.files?.[0];
+		input.value = '';
+		if (!file || !family?.id || !browser) return;
+
+		const confirmed = window.confirm(
+			'Restoring replaces this family’s lists, projects, tasks, columns and members with the file’s contents. Continue?'
+		);
+		if (!confirmed) return;
+
+		restoring = true;
+		try {
+			const payload = JSON.parse(await file.text());
+			const res = await familiesAPI.restore(family.id, payload);
+			await loadApp();
+			notify(`Restored ${res.restored.tasks} tasks and ${res.restored.lists} lists from ${file.name}.`);
+		} catch (err) {
+			const e = err as { response?: { data?: { error?: string } }; message?: string };
+			fail(e.response?.data?.error || e.message || 'Could not restore from that file.');
+		} finally {
+			restoring = false;
 		}
 	}
 
@@ -379,6 +428,53 @@
 		{:else}
 			<p class="mt-4 text-sm text-ink-soft">No tokens yet. Create one to connect an agent.</p>
 		{/if}
+	</section>
+
+	<section class={card}>
+		<h2 class="mb-1 flex items-center gap-2 font-display text-lg font-semibold text-ink">
+			<DatabaseBackup size={18} strokeWidth={2.4} /> Data
+		</h2>
+		<p class="mb-3 text-sm text-ink-soft">
+			Move this family&rsquo;s whole dataset in and out as JSON — a portable copy you can keep anywhere,
+			separate from the encrypted volume backup.
+		</p>
+
+		<div class="flex flex-col gap-2 sm:flex-row">
+			<button
+				type="button"
+				class="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-line px-4 text-sm font-semibold text-ink hover:bg-surface2 disabled:opacity-50"
+				on:click={exportData}
+				disabled={exporting}
+			>
+				<DatabaseBackup size={16} strokeWidth={2.4} /> {exporting ? 'Exporting…' : 'Export family data'}
+			</button>
+
+			{#if canManage}
+				<label
+					class="inline-flex h-11 cursor-pointer items-center justify-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-on-primary {restoring
+						? 'opacity-50'
+						: ''}"
+				>
+					<Upload size={16} strokeWidth={2.4} /> {restoring ? 'Restoring…' : 'Restore from file'}
+					<input
+						type="file"
+						accept="application/json,.json"
+						class="hidden"
+						on:change={restoreData}
+						disabled={restoring}
+					/>
+				</label>
+			{/if}
+		</div>
+
+		<p class="mt-3 text-xs text-ink-soft">
+			{#if canManage}
+				A restore replaces this family&rsquo;s data with the file&rsquo;s contents. The export is readable JSON,
+				not the encrypted volume — treat it as private household information.
+			{:else}
+				Export includes everything shared with you. Only an owner or admin can restore.
+			{/if}
+		</p>
 	</section>
 
 	<section class={card}>

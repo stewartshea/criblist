@@ -435,3 +435,76 @@ describe('Platform admin promotion and settings', () => {
     expect(settings.body.settings.smtpPass).toBeUndefined();
   });
 });
+
+// ── Family export / restore ─────────────────────────────────────────────────
+//
+// The bulk data escape hatch: `GET /families/:id/export` and
+// `POST /families/:id/restore`. Export is filtered for a non-owner; restore is
+// owner/admin only and re-applies the payload's visibility/owner rows verbatim.
+describe('Family export and restore', () => {
+  let snapshot: any;
+
+  it('lets the owner export everything, including private items', async () => {
+    const res = await req('GET', `/api/v1/families/${A.familyId}/export`, { token: A.token });
+    expect(res.status).toBe(200);
+    expect(res.body.format).toBe('criblist-family-export');
+    expect(res.body.version).toBe(1);
+    expect(res.body.scope).toBe('full');
+    expect(res.body.counts.projects).toBeGreaterThanOrEqual(2);
+    expect(res.body.lists.some((l: any) => l.id === created.privateListId)).toBe(true);
+    expect(res.body.tasks.some((t: any) => t.id === created.privateTaskId)).toBe(true);
+    snapshot = res.body;
+  });
+
+  it("scopes a non-owner's export to what they can see", async () => {
+    const res = await req('GET', `/api/v1/families/${A.familyId}/export`, { token: B.token });
+    expect(res.status).toBe(200);
+    expect(res.body.scope).toBe('visible');
+    expect(res.body.lists.some((l: any) => l.id === created.familyListId)).toBe(true);
+    expect(res.body.lists.some((l: any) => l.id === created.privateListId)).toBe(false);
+    expect(res.body.tasks.some((t: any) => t.id === created.privateTaskId)).toBe(false);
+  });
+
+  it('rejects a restore from a non-owner member with 403', async () => {
+    const res = await req('POST', `/api/v1/families/${A.familyId}/restore`, {
+      token: B.token,
+      body: snapshot,
+    });
+    expect(res.status).toBe(403);
+  });
+
+  it('rejects a restore aimed at a different family with 404', async () => {
+    const res = await req('POST', '/api/v1/families/deadbeefdeadbeef/restore', {
+      token: A.token,
+      body: snapshot,
+    });
+    expect(res.status).toBe(404);
+  });
+
+  it('round-trips: restore replaces the workspace and keeps visibility', async () => {
+    // A change the restore should discard.
+    const extra = await req('POST', '/api/v1/lists', {
+      token: A.token,
+      body: { title: 'Temp list', visibility: 'family' },
+    });
+    expect(extra.status).toBe(201);
+    const extraId = extra.body.list.id;
+
+    const res = await req('POST', `/api/v1/families/${A.familyId}/restore`, {
+      token: A.token,
+      body: snapshot,
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.restored.tasks).toBe(snapshot.counts.tasks);
+
+    const boot = await req('GET', '/api/v1/bootstrap', { token: A.token });
+    expect(boot.body.lists.find((l: any) => l.id === extraId)).toBeUndefined();
+    expect(boot.body.lists.find((l: any) => l.id === created.privateListId)).toBeDefined();
+    expect(boot.body.tasks.find((t: any) => t.id === created.privateTaskId)).toBeDefined();
+
+    // Visibility is re-applied: the member still cannot see the owner's private list.
+    const bootB = await req('GET', '/api/v1/bootstrap', { token: B.token });
+    expect(bootB.body.lists.find((l: any) => l.id === created.privateListId)).toBeUndefined();
+    expect(bootB.body.lists.find((l: any) => l.id === created.familyListId)).toBeDefined();
+  });
+});
