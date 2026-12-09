@@ -1,0 +1,204 @@
+---
+// Landing feature carousel — one screenshot of the app per slide.
+//
+// Captured from the running app with Playwright (phone at 390×844, the board
+// on desktop) in both a light and a dark theme; the slide shows whichever
+// screenshot contrasts the site theme (see .light:sl-hidden in global.css).
+import phoneListsLight from '../assets/screenshots/phone-lists-light.jpg';
+import phoneListsDark from '../assets/screenshots/phone-lists-dark.jpg';
+import boardWideLight from '../assets/screenshots/board-wide-light.jpg';
+import boardWideDark from '../assets/screenshots/board-wide-dark.jpg';
+import phoneUpcomingLight from '../assets/screenshots/phone-upcoming-light.jpg';
+import phoneUpcomingDark from '../assets/screenshots/phone-upcoming-dark.jpg';
+import phonePrivateLight from '../assets/screenshots/phone-private-light.jpg';
+import phonePrivateDark from '../assets/screenshots/phone-private-dark.jpg';
+import phoneTaskLight from '../assets/screenshots/phone-task-light.jpg';
+import phoneTaskDark from '../assets/screenshots/phone-task-dark.jpg';
+
+const slides = [
+	{
+		id: 'slide-lists',
+		shortLabel: 'Lists',
+		eyebrow: 'Lists',
+		title: 'Wunderlist speed for the everyday list',
+		body: 'A quick-add box pinned at the top, a big satisfying tap to check something off, and a star that means something. Type, Enter, keep going.',
+		light: phoneListsLight.src,
+		dark: phoneListsDark.src,
+		alt: 'CribList on a phone: a grocery list with task rows, a due date, and subtask progress',
+		eager: true,
+	},
+	{
+		id: 'slide-boards',
+		shortLabel: 'Boards',
+		eyebrow: 'Boards',
+		title: 'Trello structure when a list grows up',
+		body: 'Flip a list to a board and drag cards across columns — labels, due dates, checklists, and assignees, on the same data, with one compact toggle.',
+		light: boardWideLight.src,
+		dark: boardWideDark.src,
+		alt: 'CribList on a desktop: a Kanban project board with columns, labels, and checklists',
+		wide: true,
+	},
+	{
+		id: 'slide-upcoming',
+		shortLabel: 'Smart views',
+		eyebrow: 'Smart views',
+		title: 'My Day, Upcoming, Starred, Inbox',
+		body: 'Smart views cut across every list so the thing you need is one tap away — with a badge that tells you what is due, what is assigned, and what got starred.',
+		light: phoneUpcomingLight.src,
+		dark: phoneUpcomingDark.src,
+		alt: 'CribList on a phone: the Upcoming smart view, tasks from several lists with due dates',
+	},
+	{
+		id: 'slide-private',
+		shortLabel: 'Private',
+		eyebrow: 'Private & shared',
+		title: 'Private when you want it, shared when you need it',
+		body: 'Every list, project, and task is private (only you) or family (everyone in the household) — and the API enforces it, not just the interface.',
+		light: phonePrivateLight.src,
+		dark: phonePrivateDark.src,
+		alt: 'CribList on a phone: a private list with a lock badge',
+	},
+	{
+		id: 'slide-task',
+		shortLabel: 'Task detail',
+		eyebrow: 'Task detail',
+		title: 'Subtasks, due dates, labels, and assignees',
+		body: 'Open a task to add notes, check off its steps, move it between a list and a board column, set a due date, or hand it to someone else.',
+		light: phoneTaskLight.src,
+		dark: phoneTaskDark.src,
+		alt: 'CribList on a phone: the task detail sheet with notes, sharing, due date, and assignee',
+	},
+];
+---
+
+<section class="ct-carousel not-content" data-carousel aria-label="Feature highlights">
+	<ul class="ct-carousel__track" data-carousel-track>
+		{
+			slides.map((s) => (
+				<li class:list={['ct-slide', s.wide && 'ct-slide--wide']} id={s.id}>
+					<div class="ct-slide__text">
+						<span class="ct-slide__eyebrow">{s.eyebrow}</span>
+						<h3>{s.title}</h3>
+						<p>{s.body}</p>
+					</div>
+					<div class={s.wide ? 'ct-slide__wide' : 'ct-slide__phone'}>
+						<picture>
+							<img
+								src={s.light}
+								class="light:sl-hidden"
+								width={s.wide ? 1440 : 390}
+								height={s.wide ? 900 : 844}
+								alt={s.alt}
+								loading={s.eager ? undefined : 'lazy'}
+								decoding="async"
+							/>
+							<img
+								src={s.dark}
+								class="dark:sl-hidden"
+								width={s.wide ? 1440 : 390}
+								height={s.wide ? 900 : 844}
+								alt=""
+								loading="lazy"
+								decoding="async"
+							/>
+						</picture>
+					</div>
+				</li>
+			))
+		}
+	</ul>
+
+	<div class="ct-carousel__controls">
+		<button type="button" class="ct-carousel__arrow" data-carousel-prev aria-label="Previous slide">‹</button>
+		<div class="ct-carousel__dots" role="tablist" aria-label="Slides">
+			{
+				slides.map((s, i) => (
+					<button
+						type="button"
+						class="ct-carousel__dot"
+						data-slide-target={s.id}
+						aria-label={s.shortLabel}
+						aria-current={i === 0 ? 'true' : 'false'}
+					>
+						<span>{s.shortLabel}</span>
+					</button>
+				))
+			}
+		</div>
+		<button type="button" class="ct-carousel__arrow" data-carousel-next aria-label="Next slide">›</button>
+	</div>
+</section>
+
+<script is:inline>
+	(function () {
+		function initCarousels() {
+			document.querySelectorAll('[data-carousel]').forEach(function (root) {
+				if (root.dataset.ready === 'true') return;
+				root.dataset.ready = 'true';
+
+				var trackEl = root.querySelector('[data-carousel-track]');
+				var slides = Array.from(root.querySelectorAll('.ct-slide'));
+				var dots = Array.from(root.querySelectorAll('[data-slide-target]'));
+				var prevBtn = root.querySelector('[data-carousel-prev]');
+				var nextBtn = root.querySelector('[data-carousel-next]');
+				if (!trackEl) return;
+
+				var currentIndex = 0;
+
+				function syncControls(index) {
+					currentIndex = Math.max(0, Math.min(index, slides.length - 1));
+					dots.forEach(function (d, i) {
+						d.setAttribute('aria-current', i === currentIndex ? 'true' : 'false');
+					});
+					if (prevBtn) prevBtn.disabled = currentIndex === 0;
+					if (nextBtn) nextBtn.disabled = currentIndex >= slides.length - 1;
+				}
+
+				function goToSlide(index, smooth) {
+					var clamped = Math.max(0, Math.min(index, slides.length - 1));
+					var target = slides[clamped];
+					syncControls(clamped);
+					trackEl.scrollTo({
+						left: target.offsetLeft - trackEl.offsetLeft,
+						behavior: smooth ? 'smooth' : 'instant',
+					});
+				}
+
+				dots.forEach(function (dot, i) {
+					dot.addEventListener('click', function () {
+						goToSlide(i, true);
+					});
+				});
+				if (prevBtn) prevBtn.addEventListener('click', function () { goToSlide(currentIndex - 1, true); });
+				if (nextBtn) nextBtn.addEventListener('click', function () { goToSlide(currentIndex + 1, true); });
+
+				var scrollTimer;
+				trackEl.addEventListener(
+					'scroll',
+					function () {
+						if (scrollTimer) window.clearTimeout(scrollTimer);
+						scrollTimer = window.setTimeout(function () {
+							var scrollLeft = trackEl.scrollLeft;
+							var bestIdx = 0;
+							var bestDist = Infinity;
+							slides.forEach(function (s, idx) {
+								var dist = Math.abs(s.offsetLeft - trackEl.offsetLeft - scrollLeft);
+								if (dist < bestDist) {
+									bestDist = dist;
+									bestIdx = idx;
+								}
+							});
+							syncControls(bestIdx);
+						}, 40);
+					},
+					{ passive: true },
+				);
+
+				syncControls(0);
+			});
+		}
+
+		initCarousels();
+		document.addEventListener('astro:page-load', initCarousels);
+	})();
+</script>

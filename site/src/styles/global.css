@@ -454,3 +454,223 @@ h6,
 		transition-duration: 0.01ms !important;
 	}
 }
+
+/* ---------------------------------------------------------------- */
+/* Landing feature carousel — screenshots of the app, one slide at   */
+/* a time. Phone slides sit beside their text; the board slide is a  */
+/* wide (desktop) screenshot that spans the row.                     */
+/* ---------------------------------------------------------------- */
+
+.ct-carousel {
+	margin: 1rem 0 2rem;
+}
+
+.ct-carousel__track {
+	display: flex;
+	gap: 0;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	overflow-x: auto;
+	overscroll-behavior-x: contain;
+	scroll-snap-type: x mandatory;
+	scroll-behavior: smooth;
+	scrollbar-width: none;
+}
+
+.ct-carousel__track::-webkit-scrollbar {
+	display: none;
+}
+
+/* Each slide: text on the left, screenshot on the right. */
+.ct-slide {
+	flex: 0 0 100%;
+	scroll-snap-align: center;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 1.75rem 3rem;
+	padding: 0.5rem 1.25rem 1rem;
+}
+
+.ct-slide__text {
+	flex: 1 1 auto;
+	max-width: 34rem;
+	display: flex;
+	flex-direction: column;
+	gap: 0.6rem;
+}
+
+.ct-slide__eyebrow {
+	font-size: 0.78rem;
+	font-weight: 600;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	color: var(--ct-accent);
+}
+
+.ct-slide__text h3 {
+	margin: 0;
+	font-size: clamp(1.5rem, 3.2vw, 2.25rem);
+	font-weight: 600;
+	letter-spacing: -0.02em;
+	line-height: 1.15;
+	color: var(--sl-color-gray-1);
+}
+
+.ct-slide__text p {
+	margin: 0;
+	font-size: 1.05rem;
+	line-height: 1.55;
+	color: var(--sl-color-gray-2);
+	max-width: 30rem;
+}
+
+/* Phone screenshot: rounded frame, fixed width so it does not stretch. */
+.ct-slide__phone {
+	flex: 0 0 auto;
+	width: 14rem;
+}
+
+.ct-slide__phone img {
+	display: block;
+	width: 100%;
+	height: auto;
+	background: var(--ct-card);
+	border: 1px solid var(--sl-color-gray-5);
+	border-radius: 1.85rem;
+	box-shadow: 0 8px 32px rgb(50 36 38 / 0.12), 0 2px 8px rgb(50 36 38 / 0.08);
+}
+
+/* The wide (desktop) slide: text on top, a full-width browser screenshot. */
+.ct-slide--wide {
+	flex-direction: column;
+	align-items: stretch;
+	justify-content: center;
+}
+
+.ct-slide--wide .ct-slide__text {
+	flex: 0 0 auto;
+	max-width: 46rem;
+}
+
+.ct-slide__wide {
+	flex: 1 1 auto;
+	width: 100%;
+}
+
+.ct-slide__wide img {
+	display: block;
+	width: 100%;
+	height: auto;
+	background: var(--ct-card);
+	border: 1px solid var(--sl-color-gray-5);
+	border-radius: 0.9rem;
+	box-shadow: 0 10px 36px rgb(50 36 38 / 0.14), 0 2px 8px rgb(50 36 38 / 0.08);
+}
+
+/* Show the screenshot that contrasts the site theme: a dark phone on a light
+   page and a light phone on a dark page. */
+[data-theme='light'] .light\:sl-hidden {
+	display: none;
+}
+
+[data-theme='dark'] .dark\:sl-hidden {
+	display: none;
+}
+
+.ct-carousel__controls {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 0.5rem;
+	margin-top: 0.85rem;
+}
+
+.ct-carousel__dots {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
+	gap: 0.35rem;
+}
+
+.ct-carousel__dot {
+	appearance: none;
+	margin: 0;
+	align-items: center;
+	justify-content: center;
+	padding: 0.28rem 0.75rem;
+	border-radius: 999px;
+	border: 1px solid var(--sl-color-gray-5);
+	background: var(--ct-card);
+	color: var(--sl-color-gray-2);
+	font-family: var(--sl-font);
+	font-size: 0.78rem;
+	font-weight: 500;
+	line-height: 1.2;
+	cursor: pointer;
+	transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+
+.ct-carousel__dot:hover {
+	color: var(--sl-color-gray-1);
+	border-color: var(--sl-color-gray-4);
+}
+
+.ct-carousel__dot[aria-current='true'] {
+	background: var(--ct-accent-soft);
+	border-color: var(--ct-accent);
+	color: var(--sl-color-gray-1);
+	font-weight: 600;
+}
+
+.ct-carousel__arrow {
+	appearance: none;
+	margin: 0;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 1.9rem;
+	height: 1.9rem;
+	border-radius: 50%;
+	border: 1px solid var(--sl-color-gray-5);
+	background: var(--ct-card);
+	color: var(--sl-color-gray-1);
+	font-size: 1.1rem;
+	line-height: 1;
+	cursor: pointer;
+	transition: background-color 150ms ease, border-color 150ms ease, opacity 150ms ease;
+}
+
+.ct-carousel__arrow:hover:not(:disabled) {
+	border-color: var(--ct-accent);
+	background: var(--ct-accent-soft);
+}
+
+.ct-carousel__arrow:disabled {
+	opacity: 0.35;
+	cursor: default;
+}
+
+/* Mobile: stack text above the screenshot and shrink the phone. */
+@media (max-width: 50rem) {
+	.ct-slide {
+		flex-direction: column;
+		gap: 1rem;
+		text-align: center;
+		padding: 0.5rem 0.75rem 1rem;
+	}
+
+	.ct-slide__text {
+		align-items: center;
+	}
+
+	.ct-slide__text p {
+		max-width: 28rem;
+	}
+
+	.ct-slide__phone {
+		width: 10.5rem;
+		margin-inline: auto;
+	}
+}

@@ -9,6 +9,7 @@ hero:
 
 import mascot from '../../assets/mascot.svg';
 import { HOSTED_URL, withBase } from '../../site.config';
+import FeatureCarousel from '../../components/FeatureCarousel.astro';
 
 <div class="ct-hero-mascot not-content">
 	<img src={mascot.src} alt="CribList — a shades-wearing character holding up a gold VIP check board" width="260" height="161" />
@@ -19,6 +20,8 @@ import { HOSTED_URL, withBase } from '../../site.config';
 	Start with <strong>My CribList</strong>, hosted in Canada, or run it on your
 	own hardware. No telemetry, no account needed to try it.
 </p>
+
+<FeatureCarousel />
 
 ## One app, two ways to work
 
