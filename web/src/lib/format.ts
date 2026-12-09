@@ -91,7 +91,47 @@ export function containerTitle(c: { icon?: string | null; title: string }): stri
 
 export const LABEL_STRIP = ['bg-primary', 'bg-accent', 'bg-ok-line', 'bg-danger-line'] as const;
 
-export function stripClass(index: number): string {
-	const i = ((index % LABEL_STRIP.length) + LABEL_STRIP.length) % LABEL_STRIP.length;
-	return LABEL_STRIP[i];
+/**
+ * A label's identity for matching and coloring: trimmed, internal whitespace
+ * collapsed, and lowercased, so `Costco` and `costco` are the same label.
+ */
+export function normalizeLabel(label: string): string {
+	return label.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+/** A label's display form: trimmed and whitespace-collapsed, casing preserved. */
+export function canonicalLabel(label: string): string {
+	return label.trim().replace(/\s+/g, ' ');
+}
+
+/**
+ * The semantic color strip for a label, chosen by a deterministic hash of the
+ * normalized name (djb2). The same label renders the same color in every row,
+ * card, chip, and section header, and only theme tokens from `LABEL_STRIP` are
+ * used — never a hardcoded hex — so it stays legible in all 16 presets.
+ */
+export function labelColorClass(label: string): string {
+	const key = normalizeLabel(label);
+	let hash = 5381;
+	for (let i = 0; i < key.length; i++) {
+		hash = ((hash << 5) + hash + key.charCodeAt(i)) >>> 0;
+	}
+	return LABEL_STRIP[hash % LABEL_STRIP.length];
+}
+
+/**
+ * Distinct labels in stable first-seen display casing, deduped
+ * case-insensitively and sorted A–Z. Used for suggestions, filter chips, and
+ * group headings so a label written `Costco` and `costco` merges under one
+ * canonical heading.
+ */
+export function distinctLabels(labels: Iterable<string>): string[] {
+	const seen = new Map<string, string>();
+	for (const raw of labels) {
+		const clean = canonicalLabel(raw);
+		if (!clean) continue;
+		const key = normalizeLabel(clean);
+		if (!seen.has(key)) seen.set(key, clean);
+	}
+	return [...seen.values()].sort((a, b) => a.localeCompare(b));
 }

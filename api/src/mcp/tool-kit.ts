@@ -46,6 +46,8 @@ export interface RouteColumn {
   position: number;
 }
 
+export type SortMode = 'manual' | 'label' | 'due' | 'priority' | 'alpha';
+
 export interface RouteContainer {
   id: number;
   title: string;
@@ -55,6 +57,7 @@ export interface RouteContainer {
   visibility: 'private' | 'family';
   ownerUserId: string;
   defaultView: 'list' | 'board';
+  sortMode?: SortMode;
   projectId?: number | null;
   archivedAt?: string | null;
   position: number;

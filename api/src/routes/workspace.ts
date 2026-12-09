@@ -63,6 +63,7 @@ const ACTIVITY_ENTITY_TYPES = new Set<ActivityEntityType>([
   'household',
   'family',
 ]);
+const SORT_MODE = z.enum(['manual', 'label', 'due', 'priority', 'alpha']);
 
 const columnInputSchema = z.object({
   title: z.string().min(1),
@@ -405,6 +406,7 @@ workspaceRoutes.post(
       color: z.string().nullish(),
       visibility: VISIBILITY.optional(),
       defaultView: VIEW.optional(),
+      sortMode: SORT_MODE.optional(),
       position: z.number().int().optional(),
       columns: z.array(columnInputSchema).nullish(),
     }),
@@ -420,6 +422,7 @@ workspaceRoutes.post(
       color: body.color ?? null,
       visibility: body.visibility ?? 'family',
       defaultView: body.defaultView ?? 'board',
+      sortMode: body.sortMode ?? 'manual',
       ownerUserId: userId,
       position: body.position ?? 0,
       columns: body.columns ?? null,
@@ -454,6 +457,7 @@ workspaceRoutes.patch(
       color: z.string().nullish(),
       visibility: VISIBILITY.optional(),
       defaultView: VIEW.optional(),
+      sortMode: SORT_MODE.optional(),
       archived: z.boolean().optional(),
       position: z.number().int().optional(),
     }),
@@ -480,6 +484,7 @@ workspaceRoutes.patch(
     if (body.color !== undefined) set('color', body.color ?? null);
     if (body.visibility !== undefined) set('visibility', body.visibility);
     if (body.defaultView !== undefined) set('default_view', body.defaultView);
+    if (body.sortMode !== undefined) set('sort_mode', body.sortMode);
     if (body.position !== undefined) set('position', body.position);
     if (body.archived !== undefined) set('archived_at', body.archived ? isoNow() : null);
     set('updated_at', isoNow());
@@ -549,6 +554,7 @@ workspaceRoutes.post(
       color: z.string().nullish(),
       visibility: VISIBILITY.optional(),
       defaultView: VIEW.optional(),
+      sortMode: SORT_MODE.optional(),
       position: z.number().int().optional(),
       columns: z.array(columnInputSchema).nullish(),
     }),
@@ -576,6 +582,7 @@ workspaceRoutes.post(
       color: body.color ?? null,
       visibility: body.visibility ?? inheritedVisibility ?? 'family',
       defaultView: body.defaultView ?? 'list',
+      sortMode: body.sortMode ?? 'manual',
       ownerUserId: userId,
       position: body.position ?? 0,
       columns: body.columns ?? null,
@@ -606,6 +613,7 @@ workspaceRoutes.patch(
       color: z.string().nullish(),
       visibility: VISIBILITY.optional(),
       defaultView: VIEW.optional(),
+      sortMode: SORT_MODE.optional(),
       projectId: z.number().int().nullish(),
       archived: z.boolean().optional(),
       position: z.number().int().optional(),
@@ -632,6 +640,7 @@ workspaceRoutes.patch(
     if (body.color !== undefined) set('color', body.color ?? null);
     if (body.visibility !== undefined) set('visibility', body.visibility);
     if (body.defaultView !== undefined) set('default_view', body.defaultView);
+    if (body.sortMode !== undefined) set('sort_mode', body.sortMode);
     if (body.projectId !== undefined) set('project_id', body.projectId ?? null);
     if (body.position !== undefined) set('position', body.position);
     if (body.archived !== undefined) set('archived_at', body.archived ? isoNow() : null);

@@ -493,3 +493,174 @@ describe('mcp privacy boundary', () => {
     expect(payload.lists.some((l: any) => l.id === created.privateListId)).toBe(false);
   });
 });
+
+// ── Label & sort ergonomics for agent-driven organization ────────────────────
+//
+// The single-list/multi-store workflow: an agent reads a container's persisted
+// sort_mode and the labels in use, tag tasks additively without clobbering,
+// set the container to sort by label, and batch-tag several items in one call —
+// all through the same privacy boundary as the web app.
+describe('mcp label and sort ergonomics', () => {
+  it('lists sort_mode and the distinct labels in use per container', async () => {
+    const { plaintext } = await mintToken(A.token, { name: 'sort agent' });
+
+    const container = sc(
+      await callTool(plaintext, 'create_container', { kind: 'list', title: 'Store Sort', sort_mode: 'label' }),
+    ).container;
+    expect(container.sortMode).toBe('label');
+
+    const milk = sc(
+      await callTool(plaintext, 'create_task', { title: 'Milk', list_id: container.id, labels: ['Costco'] }),
+    ).task;
+    const eggs = sc(
+      await callTool(plaintext, 'create_task', { title: 'Eggs', list_id: container.id, labels: ['costco', 'organic'] }),
+    ).task;
+    sc(await callTool(plaintext, 'create_task', { title: 'Bread', list_id: container.id }));
+    expect(milk.id).not.toBe(eggs.id);
+
+    const containers = sc(await callTool(plaintext, 'list_containers', { kind: 'list' })).containers;
+    const found = (containers as Array<{ id: number; sortMode: string; labels: string[] }>).find(
+      (c) => c.id === container.id,
+    );
+    expect(found?.sortMode).toBe('label');
+    // Case-insensitively deduped under one canonical heading.
+    expect(found?.labels).toEqual(['Costco', 'organic']);
+
+    const summary = sc(await callTool(plaintext, 'list_workspace_summary'));
+    const summaryList = (summary.lists as Array<{ id: number; sortMode: string; labels: string[] }>).find(
+      (l) => l.id === container.id,
+    );
+    expect(summaryList?.sortMode).toBe('label');
+    expect(summaryList?.labels).toContain('Costco');
+  });
+
+  it('sorts list_tasks and filters unlabeled tasks', async () => {
+    const { plaintext } = await mintToken(A.token);
+    const list = sc(await callTool(plaintext, 'create_container', { kind: 'list', title: 'Sort Tasks' })).container;
+
+    const bravo = sc(
+      await callTool(plaintext, 'create_task', { title: 'Bravo', list_id: list.id, labels: ['Zed'] }),
+    ).task;
+    const alpha = sc(
+      await callTool(plaintext, 'create_task', { title: 'Alpha', list_id: list.id, labels: ['apple'] }),
+    ).task;
+    const unlabeled = sc(await callTool(plaintext, 'create_task', { title: 'Zulu', list_id: list.id })).task;
+
+    const byLabel = sc(await callTool(plaintext, 'list_tasks', { list_id: list.id, sort_by: 'label' })).tasks;
+    expect((byLabel as Array<{ id: number }>).map((t) => t.id)).toEqual([alpha.id, bravo.id, unlabeled.id]);
+
+    const byAlpha = sc(await callTool(plaintext, 'list_tasks', { list_id: list.id, sort_by: 'alpha' })).tasks;
+    expect((byAlpha as Array<{ title: string }>).map((t) => t.title)).toEqual(['Alpha', 'Bravo', 'Zulu']);
+
+    const onlyUnlabeled = sc(
+      await callTool(plaintext, 'list_tasks', { list_id: list.id, unlabeled_only: true }),
+    ).tasks;
+    expect((onlyUnlabeled as Array<{ id: number }>).map((t) => t.id)).toEqual([unlabeled.id]);
+  });
+
+  it('tags additively and subtractively without clobbering existing labels', async () => {
+    const { plaintext } = await mintToken(A.token);
+    const list = sc(await callTool(plaintext, 'create_container', { kind: 'list', title: 'Label Edits' })).container;
+    const task = sc(
+      await callTool(plaintext, 'create_task', { title: 'Chicken', list_id: list.id, labels: ['organic', 'apple'] }),
+    ).task;
+
+    // `Apple` duplicates `apple` case-insensitively; only `Costco` is appended.
+    const added = sc(
+      await callTool(plaintext, 'update_task', { task_id: task.id, add_labels: ['Apple', 'Costco'] }),
+    ).task;
+    expect(added.labels).toEqual(['organic', 'apple', 'Costco']);
+
+    const removed = sc(
+      await callTool(plaintext, 'update_task', { task_id: task.id, remove_labels: ['ORGANIC'] }),
+    ).task;
+    expect(removed.labels).toEqual(['apple', 'Costco']);
+
+    // `labels` still replaces outright.
+    const replaced = sc(
+      await callTool(plaintext, 'update_task', { task_id: task.id, labels: ['Farm Boy'] }),
+    ).task;
+    expect(replaced.labels).toEqual(['Farm Boy']);
+  });
+
+  it('bulk-applies label changes and notes across several tasks', async () => {
+    const { plaintext } = await mintToken(A.token);
+    const list = sc(await callTool(plaintext, 'create_container', { kind: 'list', title: 'Bulk Tags' })).container;
+    const a = sc(await callTool(plaintext, 'create_task', { title: 'Item A', list_id: list.id, labels: ['organic'] })).task;
+    const b = sc(await callTool(plaintext, 'create_task', { title: 'Item B', list_id: list.id })).task;
+
+    const res = sc(
+      await callTool(plaintext, 'bulk_update_task_labels', {
+        task_ids: [a.id, b.id],
+        add_labels: ['Costco'],
+        notes: 'Costco flyer: $4.99',
+      }),
+    );
+    expect(res.count).toBe(2);
+    for (const task of res.tasks as Array<{ id: number; labels: string[]; notes: string | null }>) {
+      expect(task.labels).toContain('Costco');
+      expect(task.notes).toBe('Costco flyer: $4.99');
+    }
+    const aAfter = (res.tasks as Array<{ id: number; labels: string[] }>).find((t) => t.id === a.id);
+    expect(aAfter?.labels).toContain('organic');
+
+    // Every id is validated: an unknown task fails the whole call.
+    const missing = await callTool(plaintext, 'bulk_update_task_labels', {
+      task_ids: [a.id, 999999],
+      add_labels: ['nope'],
+    });
+    expect(missing.body.result.isError).toBe(true);
+  });
+
+  it('sets a container sort_mode and title via update_container', async () => {
+    const { plaintext } = await mintToken(A.token);
+    const list = sc(await callTool(plaintext, 'create_container', { kind: 'list', title: 'To Organize' })).container;
+    expect(list.sortMode).toBe('manual');
+
+    const updated = sc(
+      await callTool(plaintext, 'update_container', {
+        kind: 'list',
+        container_id: list.id,
+        sort_mode: 'label',
+        title: 'Groceries by store',
+      }),
+    ).container;
+    expect(updated.sortMode).toBe('label');
+    expect(updated.title).toBe('Groceries by store');
+  });
+
+  it('keeps private labels out of a family-only token summary', async () => {
+    const { plaintext: full } = await mintToken(A.token, { name: 'full labels' });
+    const list = sc(await callTool(full, 'create_container', { kind: 'list', title: 'Mixed Visibility' })).container;
+    sc(await callTool(full, 'create_task', { title: 'Shared', list_id: list.id, labels: ['PublicTag'] }));
+    sc(
+      await callTool(full, 'create_task', {
+        title: 'Private',
+        list_id: list.id,
+        labels: ['PrivateTag'],
+        visibility: 'private',
+      }),
+    );
+
+    const { plaintext: famOnly } = await mintToken(A.token, { allowPrivate: false, name: 'family only labels' });
+    const containers = sc(await callTool(famOnly, 'list_containers', { kind: 'list' })).containers;
+    const found = (containers as Array<{ id: number; labels: string[] }>).find((c) => c.id === list.id);
+    expect(found?.labels).toContain('PublicTag');
+    expect(found?.labels).not.toContain('PrivateTag');
+
+    // A family-only token cannot flip a container private either.
+    const denied = await callTool(famOnly, 'update_container', {
+      kind: 'list',
+      container_id: list.id,
+      visibility: 'private',
+    });
+    expect(denied.body.result.isError).toBe(true);
+  });
+
+  it('advertises the new write tools', async () => {
+    const { plaintext } = await mintToken(A.token);
+    const list = await mcp(plaintext, { jsonrpc: '2.0', id: 2, method: 'tools/list' });
+    const names = (list.body.result.tools as Array<{ name: string }>).map((t) => t.name);
+    expect(names).toEqual(expect.arrayContaining(['update_container', 'bulk_update_task_labels']));
+  });
+});

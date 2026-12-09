@@ -4,8 +4,23 @@
 	// title / notes / new-label fields keep local state so typing is never
 	// clobbered by a store round-trip.
 	import { X, Trash2, Sun, Star, Check, Plus, Lock, Users, Flag, User as UserIcon, Tag } from 'lucide-svelte';
-	import { appStore, columnsFor, containerOf, subtaskActions, taskActions } from '$lib/stores/app';
-	import { containerTitle, PRIORITY_LABEL, PRIORITY_ORDER } from '$lib/format';
+	import {
+		allLabels,
+		appStore,
+		columnsFor,
+		containerOf,
+		labelsForContainer,
+		subtaskActions,
+		taskActions
+	} from '$lib/stores/app';
+	import {
+		canonicalLabel,
+		containerTitle,
+		labelColorClass,
+		normalizeLabel,
+		PRIORITY_LABEL,
+		PRIORITY_ORDER
+	} from '$lib/format';
 	import { todayIso, type Priority } from '$lib/types';
 
 	export let taskId: number | null = null;
@@ -15,6 +30,13 @@
 	$: container = task ? containerOf($appStore, task) : null;
 	$: columns = columnsFor(container);
 	$: memberOptions = $appStore.members.filter((m) => m.userId);
+	// Suggest labels already used here first, then workspace-wide, minus the
+	// ones already attached (case-insensitively).
+	$: containerLabels = container ? labelsForContainer($appStore, container) : [];
+	$: attachedLabelKeys = new Set((task?.labels ?? []).map(normalizeLabel));
+	$: labelSuggestions = [...new Set([...containerLabels, ...$allLabels])].filter(
+		(l) => !attachedLabelKeys.has(normalizeLabel(l))
+	);
 
 	let lastId = 0;
 	let title = '';
@@ -85,16 +107,23 @@
 	function addLabel(event: SubmitEvent) {
 		event.preventDefault();
 		if (!task) return;
-		const clean = newLabel.trim();
+		const clean = canonicalLabel(newLabel);
 		if (!clean) return;
-		if (!task.labels.includes(clean)) {
+		if (!task.labels.some((l) => normalizeLabel(l) === normalizeLabel(clean))) {
 			void taskActions.update(task.id, { labels: [...task.labels, clean] });
 		}
 		newLabel = '';
 	}
+	function addSuggested(name: string) {
+		if (!task) return;
+		if (task.labels.some((l) => normalizeLabel(l) === normalizeLabel(name))) return;
+		void taskActions.update(task.id, { labels: [...task.labels, canonicalLabel(name)] });
+	}
 	function removeLabel(name: string) {
 		if (!task) return;
-		void taskActions.update(task.id, { labels: task.labels.filter((l) => l !== name) });
+		void taskActions.update(task.id, {
+			labels: task.labels.filter((l) => normalizeLabel(l) !== normalizeLabel(name))
+		});
 	}
 
 	const fieldLabel = 'block text-xs font-bold uppercase tracking-wide text-ink-soft mb-1.5';
@@ -317,7 +346,14 @@
 					bind:value={newLabel}
 					placeholder="Add a label…"
 					aria-label="Add a label"
+					list="criblist-label-suggestions"
+					autocomplete="off"
 				/>
+				<datalist id="criblist-label-suggestions">
+					{#each labelSuggestions as suggestion (suggestion)}
+						<option value={suggestion}></option>
+					{/each}
+				</datalist>
 				<button
 					type="submit"
 					class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary text-on-primary disabled:opacity-50"
@@ -327,6 +363,21 @@
 					<Plus size={18} strokeWidth={2.6} />
 				</button>
 			</form>
+			{#if labelSuggestions.length > 0}
+				<div class="mt-2 flex flex-wrap gap-1.5">
+					{#each labelSuggestions as suggestion (suggestion)}
+						<button
+							type="button"
+							class="inline-flex h-9 items-center gap-1.5 rounded-full border border-line-soft bg-surface px-3 text-xs font-semibold text-ink-soft hover:text-ink"
+							on:click={() => addSuggested(suggestion)}
+						>
+							<span class="h-1.5 w-1.5 rounded-full {labelColorClass(suggestion)}" aria-hidden="true"></span>
+							{suggestion}
+							<Plus size={12} strokeWidth={2.6} />
+						</button>
+					{/each}
+				</div>
+			{/if}
 		</div>
 
 		<div>

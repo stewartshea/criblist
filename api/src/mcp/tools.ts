@@ -14,6 +14,7 @@ import {
   type RouteColumn,
   type RouteContainer,
   type RouteTask,
+  type SortMode,
   type ToolContext,
   fetchBootstrap,
   jsonResult,
@@ -28,6 +29,8 @@ const PRIORITY = z.enum(['low', 'normal', 'high', 'urgent']);
 const VIEW = z.enum(['list', 'board']);
 const KIND = z.enum(['list', 'project']);
 const SMART_VIEW = z.enum(['my_day', 'starred', 'inbox', 'assigned', 'upcoming']);
+const SORT_MODE = z.enum(['manual', 'label', 'due', 'priority', 'alpha']);
+const PRIORITY_RANK: Record<string, number> = { urgent: 0, high: 1, normal: 2, low: 3 };
 
 const READ = { readOnlyHint: true } as const;
 const WRITE = { readOnlyHint: false, destructiveHint: false, idempotentHint: false } as const;
@@ -111,6 +114,99 @@ function taskMatchesQuery(task: RouteTask, query: string): boolean {
   );
 }
 
+/** A case-insensitive label key: trimmed and lowercased, so `Costco`/`costco` merge. */
+function labelKey(label: string): string {
+  return label.trim().toLowerCase();
+}
+
+/**
+ * Distinct labels in stable first-seen display casing, case-insensitively
+ * deduped and sorted A–Z. Used for container summaries so an agent reuses the
+ * household's exact store name rather than inventing a near-duplicate.
+ */
+function distinctLabels(labels: string[]): string[] {
+  const seen = new Map<string, string>();
+  for (const raw of labels) {
+    const clean = raw.trim();
+    if (!clean) continue;
+    const key = labelKey(clean);
+    if (!seen.has(key)) seen.set(key, clean);
+  }
+  return [...seen.values()].sort((a, b) => a.localeCompare(b));
+}
+
+/** The distinct labels of the visible tasks that live in one container. */
+function labelsForContainer(tasks: RouteTask[], kind: 'list' | 'project', id: number): string[] {
+  const labels: string[] = [];
+  for (const task of tasks) {
+    const inContainer = kind === 'project' ? task.projectId === id : task.listId === id;
+    if (inContainer) labels.push(...(task.labels ?? []));
+  }
+  return distinctLabels(labels);
+}
+
+/**
+ * Fold additive/subtractive label edits onto a task's current labels:
+ * removals are case-insensitive, and an add that duplicates an existing
+ * label (ignoring case) is skipped so no near-duplicate is created.
+ */
+function mergeLabels(current: string[], add: string[], remove: string[]): string[] {
+  const removeSet = new Set(remove.map(labelKey));
+  const out = current.filter((label) => !removeSet.has(labelKey(label)));
+  const present = new Set(out.map(labelKey));
+  for (const raw of add) {
+    const clean = raw.trim();
+    if (!clean) continue;
+    const key = labelKey(clean);
+    if (present.has(key)) continue;
+    present.add(key);
+    out.push(clean);
+  }
+  return out;
+}
+
+/** The first label A–Z (case-insensitive); unlabeled sorts after every label. */
+function primaryLabelKey(task: RouteTask): string {
+  const labels = distinctLabels(task.labels ?? []);
+  return labels.length > 0 ? labelKey(labels[0] as string) : '\uffff';
+}
+
+function byPositionThenId(a: RouteTask, b: RouteTask): number {
+  return a.position - b.position || a.id - b.id;
+}
+
+/** Order tasks by the requested sort mode, always tie-breaking by `position, id`. */
+function compareTasks(a: RouteTask, b: RouteTask, mode: SortMode): number {
+  switch (mode) {
+    case 'label': {
+      const ak = primaryLabelKey(a);
+      const bk = primaryLabelKey(b);
+      if (ak !== bk) return ak < bk ? -1 : 1;
+      return byPositionThenId(a, b);
+    }
+    case 'due': {
+      const ad = a.dueDate ?? '9999-12-31';
+      const bd = b.dueDate ?? '9999-12-31';
+      if (ad !== bd) return ad < bd ? -1 : 1;
+      return byPositionThenId(a, b);
+    }
+    case 'priority': {
+      const ar = PRIORITY_RANK[a.priority] ?? 2;
+      const br = PRIORITY_RANK[b.priority] ?? 2;
+      if (ar !== br) return ar - br;
+      return byPositionThenId(a, b);
+    }
+    case 'alpha': {
+      const at = a.title.toLowerCase();
+      const bt = b.title.toLowerCase();
+      if (at !== bt) return at < bt ? -1 : 1;
+      return byPositionThenId(a, b);
+    }
+    default:
+      return byPositionThenId(a, b);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Resources
 // ---------------------------------------------------------------------------
@@ -185,7 +281,9 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
             id: p.id,
             title: p.title,
             visibility: p.visibility,
+            sortMode: p.sortMode ?? 'manual',
             defaultView: p.defaultView,
+            labels: labelsForContainer(visibleTasks, 'project', p.id),
             columns: p.columns.map((c) => c.title),
           })),
           lists: visibleLists.map((l) => ({
@@ -193,7 +291,9 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
             title: l.title,
             visibility: l.visibility,
             projectId: l.projectId ?? null,
+            sortMode: l.sortMode ?? 'manual',
             defaultView: l.defaultView,
+            labels: labelsForContainer(visibleTasks, 'list', l.id),
             columns: l.columns.map((c) => c.title),
           })),
         });
@@ -208,7 +308,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     {
       title: 'List lists and projects',
       description:
-        'List the visible lists and projects, each with its Kanban columns. Filter by kind (list/project) and/or visibility (private/family).',
+        'List the visible lists and projects, each with its Kanban columns, persisted sort_mode, and the distinct labels currently used by tasks inside it. Filter by kind (list/project) and/or visibility (private/family).',
       inputSchema: {
         kind: KIND.optional().describe('Only return containers of this kind (default: both)'),
         visibility: VISIBILITY.optional().describe('Only return containers with this visibility'),
@@ -219,6 +319,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     async ({ kind, visibility, include_archived }) => {
       try {
         const bootstrap = await fetchBootstrap(ctx);
+        const visibleTasks = bootstrap.tasks.filter((t) => ctx.allowPrivate || t.visibility === 'family');
         const containers = allContainers(bootstrap)
           .filter(({ container }) => ctx.allowPrivate || container.visibility === 'family')
           .filter(({ kind: k }) => (kind ? k === kind : true))
@@ -231,6 +332,8 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
             visibility: container.visibility,
             projectId: container.projectId ?? null,
             defaultView: container.defaultView,
+            sortMode: container.sortMode ?? 'manual',
+            labels: labelsForContainer(visibleTasks, k, container.id),
             archivedAt: container.archivedAt ?? null,
             columns: container.columns.map((c) => ({
               id: c.id,
@@ -251,7 +354,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     {
       title: 'List tasks',
       description:
-        'Search and filter tasks. Combine list_id, project_id, column_id, smart_view, completed, visibility, query (substring of title/notes) and label.',
+        'Search and filter tasks. Combine list_id, project_id, column_id, smart_view, completed, visibility, query (substring of title/notes) and label. Order with sort_by and restrict to untagged work with unlabeled_only.',
       inputSchema: {
         list_id: z.number().int().positive().optional().describe('Only tasks in this list'),
         project_id: z.number().int().positive().optional().describe('Only tasks in this project'),
@@ -261,11 +364,15 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         visibility: VISIBILITY.optional().describe('Filter by visibility (private/family)'),
         query: z.string().optional().describe('Case-insensitive substring match on title or notes'),
         label: z.string().optional().describe('Only tasks carrying this label'),
+        unlabeled_only: z.boolean().optional().describe('Only tasks carrying no labels'),
+        sort_by: SORT_MODE.optional().describe(
+          'Order results: manual (position), label (first label A–Z, unlabeled last), due, priority (urgent→low), alpha (title A–Z)',
+        ),
         limit: z.number().int().positive().max(500).optional().describe('Max tasks to return (default 200)'),
       },
       annotations: READ,
     },
-    async ({ list_id, project_id, column_id, smart_view, completed, visibility, query, label, limit }) => {
+    async ({ list_id, project_id, column_id, smart_view, completed, visibility, query, label, unlabeled_only, sort_by, limit }) => {
       try {
         const bootstrap = await fetchBootstrap(ctx);
         const today = todayIso();
@@ -278,6 +385,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         if (visibility !== undefined) tasks = tasks.filter((t) => t.visibility === visibility);
         if (query) tasks = tasks.filter((t) => taskMatchesQuery(t, query));
         if (label) tasks = tasks.filter((t) => t.labels.some((l) => l.toLowerCase() === label.toLowerCase()));
+        if (unlabeled_only) tasks = tasks.filter((t) => (t.labels ?? []).length === 0);
         if (smart_view) {
           tasks = tasks.filter((t) => {
             switch (smart_view) {
@@ -294,6 +402,8 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
             }
           });
         }
+
+        if (sort_by) tasks = [...tasks].sort((a, b) => compareTasks(a, b, sort_by));
 
         const capped = tasks.slice(0, limit ?? 200);
         return jsonResult({ tasks: capped, count: capped.length, total: tasks.length });
@@ -432,7 +542,8 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'update_task',
     {
       title: 'Update a task',
-      description: 'Update a task’s fields, including moving it between columns by id or title.',
+      description:
+        'Update a task’s fields, including moving it between columns by id or title. Set labels to replace them, or use add_labels / remove_labels to tag it without clobbering existing labels (both case-insensitive).',
       inputSchema: {
         task_id: z.number().int().positive().describe('The task id'),
         title: z.string().min(1).optional(),
@@ -446,7 +557,9 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         column_title: z.string().optional().describe('Move to a column by title within the task’s board'),
         list_id: z.number().int().positive().nullish(),
         project_id: z.number().int().positive().nullish(),
-        labels: z.array(z.string()).optional(),
+        labels: z.array(z.string()).optional().describe('Replace every label on the task'),
+        add_labels: z.array(z.string()).optional().describe('Add labels, skipping any that already exist (case-insensitive)'),
+        remove_labels: z.array(z.string()).optional().describe('Remove labels by name (case-insensitive)'),
         visibility: VISIBILITY.optional(),
       },
       annotations: UPDATE,
@@ -489,6 +602,9 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           if (args.list_id !== undefined) body.listId = args.list_id;
           if (args.project_id !== undefined) body.projectId = args.project_id;
           if (args.labels !== undefined) body.labels = args.labels;
+          else if (args.add_labels !== undefined || args.remove_labels !== undefined) {
+            body.labels = mergeLabels(task.labels ?? [], args.add_labels ?? [], args.remove_labels ?? []);
+          }
           if (args.visibility !== undefined) body.visibility = args.visibility;
 
           const updated = await callFamilyRoute<{ task: RouteTask }>({
@@ -642,6 +758,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         icon: z.string().nullish().describe('Icon name'),
         visibility: VISIBILITY.optional().describe('private | family (default family)'),
         default_view: VIEW.optional().describe('list | board'),
+        sort_mode: SORT_MODE.optional().describe('manual | label | due | priority | alpha (default manual)'),
         project_id: z.number().int().positive().nullish().describe('For lists: the project to place it in'),
         columns: z.array(z.string()).optional().describe('Custom column titles, in order'),
       },
@@ -667,6 +784,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
                 icon: args.icon ?? null,
                 visibility,
                 defaultView: args.default_view,
+                sortMode: args.sort_mode,
                 columns: columns.length ? columns : undefined,
               },
               tool: 'create_container',
@@ -684,11 +802,118 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
               icon: args.icon ?? null,
               visibility,
               defaultView: args.default_view,
+              sortMode: args.sort_mode,
               columns: columns.length ? columns : undefined,
             },
             tool: 'create_container',
           });
           return jsonResult({ kind: 'list', container: res.list });
+        });
+      } catch (err) {
+        return toolError(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    'update_container',
+    {
+      title: 'Update a list or project',
+      description:
+        'Update a visible list or project — its title, visibility, default_view and/or persisted sort_mode. Setting sort_mode to "label" is how an agent organizes a shared list by store so every household device sees the grouping.',
+      inputSchema: {
+        kind: KIND.describe('list or project'),
+        container_id: z.number().int().positive().describe('The container id'),
+        title: z.string().min(1).optional(),
+        visibility: VISIBILITY.optional().describe('private | family'),
+        default_view: VIEW.optional().describe('list | board'),
+        sort_mode: SORT_MODE.optional().describe('manual | label | due | priority | alpha'),
+      },
+      annotations: UPDATE,
+    },
+    async ({ kind, container_id, title, visibility, default_view, sort_mode }) => {
+      try {
+        return await withWrite(ctx, async () => {
+          const bootstrap = await fetchBootstrap(ctx);
+          const container = allContainers(bootstrap).find(
+            ({ kind: k, container: c }) => k === kind && c.id === container_id,
+          )?.container;
+          if (!container || (!ctx.allowPrivate && container.visibility === 'private')) {
+            throw new McpScopeError(`Container ${container_id} was not found.`);
+          }
+          if (!ctx.allowPrivate && visibility === 'private') {
+            throw new McpScopeError('This MCP token cannot move items into private visibility.');
+          }
+
+          const body: Record<string, unknown> = {};
+          if (title !== undefined) body.title = title;
+          if (visibility !== undefined) body.visibility = visibility;
+          if (default_view !== undefined) body.defaultView = default_view;
+          if (sort_mode !== undefined) body.sortMode = sort_mode;
+
+          const path = kind === 'project' ? `/api/v1/projects/${container_id}` : `/api/v1/lists/${container_id}`;
+          const updated = await callFamilyRoute<{ project?: RouteContainer; list?: RouteContainer }>({
+            ...ctx,
+            path,
+            method: 'PATCH',
+            body,
+            tool: 'update_container',
+          });
+          return jsonResult({ kind, container: updated.project ?? updated.list });
+        });
+      } catch (err) {
+        return toolError(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    'bulk_update_task_labels',
+    {
+      title: 'Bulk-update task labels',
+      description:
+        'Apply label changes across several tasks in one call, validating visibility for each: replace with labels, or tag with add_labels / remove_labels (both case-insensitive), and optionally set shared notes (e.g. flyer or price info).',
+      inputSchema: {
+        task_ids: z.array(z.number().int().positive()).min(1).describe('The tasks to update'),
+        labels: z.array(z.string()).optional().describe('Replace every task’s labels with this set'),
+        add_labels: z.array(z.string()).optional().describe('Labels to add to every task, skipping duplicates (case-insensitive)'),
+        remove_labels: z.array(z.string()).optional().describe('Labels to remove from every task (case-insensitive)'),
+        notes: z.string().nullish().describe('Optional notes applied to every task (e.g. flyer/price info)'),
+      },
+      annotations: WRITE,
+    },
+    async ({ task_ids, labels, add_labels, remove_labels, notes }) => {
+      try {
+        return await withWrite(ctx, async () => {
+          const bootstrap = await fetchBootstrap(ctx);
+          const byId = new Map(bootstrap.tasks.map((t) => [t.id, t]));
+
+          const updated: RouteTask[] = [];
+          for (const taskId of task_ids) {
+            const task = byId.get(taskId);
+            if (!task || (!ctx.allowPrivate && task.visibility === 'private')) {
+              throw new McpScopeError(`Task ${taskId} was not found.`);
+            }
+            const body: Record<string, unknown> = {};
+            if (labels !== undefined) body.labels = labels;
+            else if (add_labels !== undefined || remove_labels !== undefined) {
+              body.labels = mergeLabels(task.labels ?? [], add_labels ?? [], remove_labels ?? []);
+            }
+            if (notes !== undefined) body.notes = notes;
+            if (Object.keys(body).length === 0) {
+              updated.push(task);
+              continue;
+            }
+            const res = await callFamilyRoute<{ task: RouteTask }>({
+              ...ctx,
+              path: `/api/v1/tasks/${taskId}`,
+              method: 'PATCH',
+              body,
+              tool: 'bulk_update_task_labels',
+            });
+            updated.push(res.task);
+          }
+          return jsonResult({ tasks: updated, count: updated.length });
         });
       } catch (err) {
         return toolError(err);

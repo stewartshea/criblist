@@ -5,7 +5,7 @@
 	import { Star, CalendarDays, Check, Lock, Users, MoveRight, AlignLeft } from 'lucide-svelte';
 	import { taskActions } from '$lib/stores/app';
 	import { uiActions } from '$lib/stores/ui';
-	import { dueTone, formatDue, PRIORITY_STRIP, stripClass } from '$lib/format';
+	import { dueTone, formatDue, labelColorClass, PRIORITY_STRIP } from '$lib/format';
 	import type { Member, Task } from '$lib/types';
 	import Avatar from './Avatar.svelte';
 
@@ -24,7 +24,7 @@
 	$: tone = dueTone(task.dueDate);
 	$: strips =
 		task.labels.length > 0
-			? task.labels.map((_, i) => stripClass(i))
+			? task.labels.map((label) => labelColorClass(label))
 			: task.priority !== 'normal'
 				? [PRIORITY_STRIP[task.priority]]
 				: [];

@@ -14,7 +14,7 @@
 		Maximize2,
 		Minimize2
 	} from 'lucide-svelte';
-	import { uiStore, uiActions, isDesktop } from '$lib/stores/ui';
+	import { uiStore, uiActions, isDesktop, smartSortMode } from '$lib/stores/ui';
 	import {
 		appStore,
 		containerActions,
@@ -31,7 +31,8 @@
 	import ActivityView from '$lib/components/ActivityView.svelte';
 	import { SMART_VIEW_ICONS, type IconComponent } from '$lib/icons';
 	import { containerTitle } from '$lib/format';
-	import type { SmartView, ViewMode, Visibility } from '$lib/types';
+	import { SORT_MODE_OPTIONS } from '$lib/sort';
+	import type { SmartView, SortMode, ViewMode, Visibility } from '$lib/types';
 
 	const SMART_META: Record<SmartView, { title: string; icon: IconComponent; empty: string }> = {
 		my_day: { title: 'My Day', icon: SMART_VIEW_ICONS.my_day, empty: 'Tasks you add to My Day show up here.' },
@@ -51,6 +52,44 @@
 	$: smartList = smart ? $smartTasks[smart] : [];
 	$: containerTasks = container ? tasksForContainer($appStore, container) : [];
 	$: openCount = containerTasks.filter((t) => !t.completed).length;
+
+	// The active sort: a container persists its own; a smart view keeps a local
+	// preference (defaulting to due-date order).
+	let activeSortMode: SortMode = 'manual';
+	$: activeSortMode =
+		selection.kind === 'smart'
+			? smartSortMode($uiStore, selection.id)
+			: (container?.sortMode ?? 'manual');
+
+	// The client-side label filter, reset whenever the selected view changes.
+	let labelFilter: string[] = [];
+	let filterScope = '';
+	$: {
+		const scope =
+			selection.kind === 'smart'
+				? `smart:${selection.id}`
+				: selection.kind === 'container'
+					? `${selection.containerKind}:${selection.id}`
+					: 'trash';
+		if (scope !== filterScope) {
+			filterScope = scope;
+			labelFilter = [];
+		}
+	}
+
+	function toggleLabelFilter(key: string) {
+		labelFilter = labelFilter.includes(key)
+			? labelFilter.filter((k) => k !== key)
+			: [...labelFilter, key];
+	}
+	function clearLabelFilter() {
+		labelFilter = [];
+	}
+	function setSort(value: string) {
+		const mode = value as SortMode;
+		if (container) void containerActions.update(container.kind, container.id, { sortMode: mode });
+		else if (smart) uiActions.setSmartSort(smart, mode);
+	}
 
 	let menuOpen = false;
 	let editOpen = false;
@@ -98,12 +137,35 @@
 		<span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-surface2 text-primary border border-line-soft">
 			<svelte:component this={SMART_META[smart].icon} size={20} strokeWidth={2.1} />
 		</span>
-		<div>
-			<h1 class="font-display text-xl font-bold text-ink">{SMART_META[smart].title}</h1>
+		<div class="min-w-0">
+			<h1 class="truncate font-display text-xl font-bold text-ink">{SMART_META[smart].title}</h1>
 			<p class="text-sm text-ink-soft">{smartList.length} {smartList.length === 1 ? 'task' : 'tasks'}</p>
 		</div>
+		<div class="ml-auto shrink-0">
+			<label class="sr-only" for="sort-mode">Sort tasks</label>
+			<select
+				id="sort-mode"
+				class="h-9 rounded-lg border border-line-soft bg-surface px-2 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-accent"
+				value={activeSortMode}
+				on:change={(e) => setSort(e.currentTarget.value)}
+				aria-label="Sort tasks"
+			>
+				{#each SORT_MODE_OPTIONS as opt (opt.value)}
+					<option value={opt.value}>{opt.label}</option>
+				{/each}
+			</select>
+		</div>
 	</header>
-	<ListView tasks={smartList} smartView={smart} showContext emptyText={SMART_META[smart].empty} />
+	<ListView
+		tasks={smartList}
+		smartView={smart}
+		showContext
+		emptyText={SMART_META[smart].empty}
+		sortMode={activeSortMode}
+		activeLabels={labelFilter}
+		onToggleLabel={toggleLabelFilter}
+		onClearLabels={clearLabelFilter}
+	/>
 {:else if container}
 	<header class="mb-4 flex flex-wrap items-center gap-3">
 		<span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-surface2 text-primary border border-line-soft">
@@ -121,6 +183,18 @@
 			</p>
 		</div>
 		<div class="ml-auto flex items-center gap-2">
+			<label class="sr-only" for="sort-mode">Sort tasks</label>
+			<select
+				id="sort-mode"
+				class="h-9 rounded-lg border border-line-soft bg-surface px-2 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-accent"
+				value={activeSortMode}
+				on:change={(e) => setSort(e.currentTarget.value)}
+				aria-label="Sort tasks"
+			>
+				{#each SORT_MODE_OPTIONS as opt (opt.value)}
+					<option value={opt.value}>{opt.label}</option>
+				{/each}
+			</select>
 			<!-- List/Board is a desktop-only choice; on a phone the list is the only view. -->
 			<div class="hidden md:block">
 				<SegmentedControl
@@ -179,9 +253,25 @@
 	</header>
 
 	{#if effectiveView === 'board'}
-		<KanbanBoard {container} tasks={containerTasks} />
+		<KanbanBoard
+			{container}
+			tasks={containerTasks}
+			sortMode={activeSortMode}
+			activeLabels={labelFilter}
+			onToggleLabel={toggleLabelFilter}
+			onClearLabels={clearLabelFilter}
+		/>
 	{:else}
-		<ListView tasks={containerTasks} {container} groupByColumn={container.kind === 'project'} emptyText="No tasks yet — add one above." />
+		<ListView
+			tasks={containerTasks}
+			{container}
+			groupByColumn={container.kind === 'project'}
+			emptyText="No tasks yet — add one above."
+			sortMode={activeSortMode}
+			activeLabels={labelFilter}
+			onToggleLabel={toggleLabelFilter}
+			onClearLabels={clearLabelFilter}
+		/>
 	{/if}
 {:else if selection.kind === 'trash'}
 	<TrashView />

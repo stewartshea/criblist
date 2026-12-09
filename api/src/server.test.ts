@@ -833,3 +833,137 @@ describe('Family export and restore', () => {
     expect(bootB.body.lists.find((l: any) => l.id === created.familyListId)).toBeDefined();
   });
 });
+
+// ── Container sort modes ────────────────────────────────────────────────────
+//
+// The `sort_mode` column (family migration v3), its validation, and the
+// visibility rules that must hold around it. Runs on the owner/member accounts
+// from the workspace suite.
+describe('Container sort modes', () => {
+  it('adds a defaulted sort_mode column to lists and projects', async () => {
+    const db = getFamilyClient(A.familyId);
+    const listCols = (await db.execute({ sql: 'PRAGMA table_info(lists)' })).rows.map(
+      (r: any) => String(r.name),
+    );
+    const projectCols = (await db.execute({ sql: 'PRAGMA table_info(projects)' })).rows.map(
+      (r: any) => String(r.name),
+    );
+    expect(listCols).toContain('sort_mode');
+    expect(projectCols).toContain('sort_mode');
+
+    // A pre-existing row defaults to manual.
+    const row = (
+      await db.execute({ sql: 'SELECT sort_mode FROM lists WHERE id = ?', args: [created.familyListId] })
+    ).rows[0] as { sort_mode: string };
+    expect(row.sort_mode).toBe('manual');
+  });
+
+  it('exposes sortMode on bootstrap containers', async () => {
+    const boot = await req('GET', '/api/v1/bootstrap', { token: A.token });
+    const list = boot.body.lists.find((l: any) => l.id === created.familyListId);
+    const project = boot.body.projects.find((p: any) => p.id === created.familyProjectId);
+    expect(list.sortMode).toBe('manual');
+    expect(project.sortMode).toBe('manual');
+  });
+
+  it('creates and updates a list sort_mode', async () => {
+    const created0 = await req('POST', '/api/v1/lists', {
+      token: A.token,
+      body: { title: 'Sortable Groceries', visibility: 'family', sortMode: 'label' },
+    });
+    expect(created0.status).toBe(201);
+    expect(created0.body.list.sortMode).toBe('label');
+    const listId = created0.body.list.id;
+
+    const patched = await req('PATCH', `/api/v1/lists/${listId}`, {
+      token: A.token,
+      body: { sortMode: 'due' },
+    });
+    expect(patched.status).toBe(200);
+    expect(patched.body.list.sortMode).toBe('due');
+
+    const boot = await req('GET', '/api/v1/bootstrap', { token: A.token });
+    expect(boot.body.lists.find((l: any) => l.id === listId).sortMode).toBe('due');
+  });
+
+  it('creates and updates a project sort_mode', async () => {
+    const created0 = await req('POST', '/api/v1/projects', {
+      token: A.token,
+      body: { title: 'Sortable Board', visibility: 'family', sortMode: 'alpha' },
+    });
+    expect(created0.status).toBe(201);
+    expect(created0.body.project.sortMode).toBe('alpha');
+    const projectId = created0.body.project.id;
+
+    const patched = await req('PATCH', `/api/v1/projects/${projectId}`, {
+      token: A.token,
+      body: { sortMode: 'priority' },
+    });
+    expect(patched.body.project.sortMode).toBe('priority');
+  });
+
+  it('rejects an invalid sort_mode with 400', async () => {
+    const badCreate = await req('POST', '/api/v1/lists', {
+      token: A.token,
+      body: { title: 'Bad sort', visibility: 'family', sortMode: 'sideways' },
+    });
+    expect(badCreate.status).toBe(400);
+
+    const badPatch = await req('PATCH', `/api/v1/lists/${created.familyListId}`, {
+      token: A.token,
+      body: { sortMode: 'sideways' },
+    });
+    expect(badPatch.status).toBe(400);
+  });
+
+  it('lets the other member set the sort_mode of a shared list', async () => {
+    const list = await req('POST', '/api/v1/lists', {
+      token: A.token,
+      body: { title: 'Shared sort', visibility: 'family' },
+    });
+    const listId = list.body.list.id;
+
+    const patched = await req('PATCH', `/api/v1/lists/${listId}`, {
+      token: B.token,
+      body: { sortMode: 'label' },
+    });
+    expect(patched.status).toBe(200);
+
+    // The owner sees the member's choice — one shared ordering for the household.
+    const boot = await req('GET', '/api/v1/bootstrap', { token: A.token });
+    expect(boot.body.lists.find((l: any) => l.id === listId).sortMode).toBe('label');
+  });
+
+  it("does not let the other member touch a private list's sort_mode", async () => {
+    const patched = await req('PATCH', `/api/v1/lists/${created.privateListId}`, {
+      token: B.token,
+      body: { sortMode: 'label' },
+    });
+    expect(patched.status).toBe(404);
+
+    const boot = await req('GET', '/api/v1/bootstrap', { token: B.token });
+    expect(boot.body.lists.find((l: any) => l.id === created.privateListId)).toBeUndefined();
+  });
+
+  it('round-trips sort_mode through export and restore', async () => {
+    const list = await req('POST', '/api/v1/lists', {
+      token: A.token,
+      body: { title: 'Exported sort', visibility: 'family', sortMode: 'priority' },
+    });
+    const listId = list.body.list.id;
+
+    const snapshot = await req('GET', `/api/v1/families/${A.familyId}/export`, { token: A.token });
+    expect(snapshot.status).toBe(200);
+    const exported = snapshot.body.lists.find((l: any) => l.id === listId);
+    expect(exported.sortMode).toBe('priority');
+
+    // Restore must carry the sort mode back, not silently reset it to manual.
+    const restore = await req('POST', `/api/v1/families/${A.familyId}/restore`, {
+      token: A.token,
+      body: snapshot.body,
+    });
+    expect(restore.status).toBe(200);
+    const boot = await req('GET', '/api/v1/bootstrap', { token: A.token });
+    expect(boot.body.lists.find((l: any) => l.id === listId).sortMode).toBe('priority');
+  });
+});

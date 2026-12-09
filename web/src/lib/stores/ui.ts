@@ -3,7 +3,7 @@
 // modal, and the sidebar's responsive state.
 import { writable, readable } from 'svelte/store';
 import { browser } from '$app/environment';
-import type { ContainerKind, SmartView, ViewMode, Visibility } from '$lib/types';
+import type { ContainerKind, SmartView, SortMode, ViewMode, Visibility } from '$lib/types';
 
 export type Selection =
 	| { kind: 'smart'; id: SmartView }
@@ -20,6 +20,8 @@ interface UiState {
 	selection: Selection;
 	/** Effective view for the current container; ignored for smart views. */
 	viewMode: ViewMode;
+	/** Per-smart-view sort preference (containers persist theirs on the server). */
+	smartSortModes: Partial<Record<SmartView, SortMode>>;
 	sheetTaskId: number | null;
 	createOpen: boolean;
 	createDefaults: CreateDefaults;
@@ -29,12 +31,16 @@ interface UiState {
 	wideView: boolean;
 }
 
+/** The default sort for a smart view: due date first, matching the server's order. */
+export const DEFAULT_SMART_SORT: SortMode = 'due';
+
 const STORAGE_KEY = 'criblist.ui';
 export const DEFAULT_SELECTION: Selection = { kind: 'smart', id: 'my_day' };
 
 interface Persisted {
 	selection: Selection;
 	viewMode: ViewMode;
+	smartSortModes: Partial<Record<SmartView, SortMode>>;
 	sidebarCollapsed: boolean;
 }
 
@@ -42,6 +48,7 @@ function readPersisted(): Persisted {
 	const out: Persisted = {
 		selection: DEFAULT_SELECTION,
 		viewMode: 'list',
+		smartSortModes: {},
 		sidebarCollapsed: false
 	};
 	if (!browser) return out;
@@ -59,6 +66,7 @@ const persisted = readPersisted();
 export const uiStore = writable<UiState>({
 	selection: persisted.selection,
 	viewMode: persisted.viewMode,
+	smartSortModes: persisted.smartSortModes,
 	sheetTaskId: null,
 	createOpen: false,
 	createDefaults: { kind: 'list', visibility: 'private' },
@@ -74,12 +82,18 @@ function persist(state: UiState): void {
 		const data: Persisted = {
 			selection: state.selection,
 			viewMode: state.viewMode,
+			smartSortModes: state.smartSortModes,
 			sidebarCollapsed: state.sidebarCollapsed
 		};
 		localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
 	} catch {
 		/* storage unavailable */
 	}
+}
+
+/** The effective sort for a smart view, defaulting to due-date order. */
+export function smartSortMode(state: UiState, id: SmartView): SortMode {
+	return state.smartSortModes[id] ?? DEFAULT_SMART_SORT;
 }
 
 export const uiActions = {
@@ -135,6 +149,13 @@ export const uiActions = {
 	setViewMode(viewMode: ViewMode) {
 		uiStore.update((s) => {
 			const next = { ...s, viewMode };
+			persist(next);
+			return next;
+		});
+	},
+	setSmartSort(id: SmartView, mode: SortMode) {
+		uiStore.update((s) => {
+			const next = { ...s, smartSortModes: { ...s.smartSortModes, [id]: mode } };
 			persist(next);
 			return next;
 		});
