@@ -1,0 +1,60 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: criblist-preview
+  labels:
+    app: criblist-preview
+  # No external-dns.kubernetes.io/hostname annotation, on purpose.
+  #
+  # external-dns would try to own this hostname's DNS record. It does not need
+  # to: a single wildcard A record, *.previews.dev.criblist.ca, already resolves
+  # every preview hostname to the Traefik LoadBalancer, so a new preview URL
+  # works the moment its namespace exists instead of after a DNS propagation
+  # delay. Leaving the annotation off also keeps external-dns from managing one
+  # record per PR. (external-dns's domainFilters do not include criblist.ca
+  # anyway.)
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: traefik
+      namespace: traefik
+      sectionName: websecure
+  hostnames:
+    # Replaced per PR by the overlay. `.invalid` is reserved by RFC 2606, so a
+    # preview deployed without the overlay applied cannot be reached.
+    - preview-placeholder.invalid
+  rules:
+    # Gateway API resolves ties by match specificity, not document order, so
+    # /api and /mcp win over /. Same shape as the prod route so a preview
+    # exercises the path production uses.
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /api
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: criblist-preview-api
+          port: 3010
+          weight: 1
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /mcp
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: criblist-preview-api
+          port: 3010
+          weight: 1
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: criblist-preview-web
+          port: 80
+          weight: 1

@@ -1,0 +1,89 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: criblist-preview-web
+  labels:
+    app: criblist-preview-web
+spec:
+  replicas: 1
+  # Recreate, for the same reason as the API: a RollingUpdate would run two web
+  # pods at once on a single node that has almost no headroom.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: criblist-preview-web
+  template:
+    metadata:
+      labels:
+        app: criblist-preview-web
+    spec:
+      priorityClassName: criblist-preview
+      tolerations:
+        - key: node.kubernetes.io/memory-pressure
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: web
+          image: ghcr.io/stewartshea/criblist/web:dev
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: web
+              containerPort: 3011
+              protocol: TCP
+          env:
+            # The browser calls same-origin /api and /mcp, and src/hooks.server.ts
+            # forwards them to the API Service in this namespace.
+            - name: API_PROXY_TARGET
+              valueFrom:
+                configMapKeyRef:
+                  name: preview-config
+                  key: API_PROXY_TARGET
+            # Behind Traefik the app must emit absolute URLs with the public
+            # origin. SvelteKit's adapter-node reads ORIGIN.
+            - name: ORIGIN
+              valueFrom:
+                configMapKeyRef:
+                  name: preview-config
+                  key: ORIGIN
+            - name: PUBLIC_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: preview-config
+                  key: PUBLIC_URL
+            - name: ADMIN_EMAIL
+              valueFrom:
+                configMapKeyRef:
+                  name: preview-config
+                  key: ADMIN_EMAIL
+            # Read by vite.config.js only under `vite dev`; kept for parity and
+            # so the hostname is documented in one place.
+            - name: ALLOWED_HOSTS
+              valueFrom:
+                configMapKeyRef:
+                  name: preview-config
+                  key: HOSTNAME
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 3011
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 5
+            successThreshold: 1
+            failureThreshold: 12
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 3011
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 25m
+              memory: 96Mi
+            limits:
+              cpu: 200m
+              memory: 256Mi
