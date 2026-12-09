@@ -34,7 +34,7 @@ const STRUCTURED_DATA = JSON.stringify({
 	applicationCategory: 'ProductivityApplication',
 	operatingSystem: 'Docker, Linux, macOS',
 	description:
-		'Free, open source lists and Kanban boards for home and family: Wunderlist-style speed for daily lists, Trello-style boards when a project grows up, private when you want it and shared when you need it. Self-host it, or use My CribList, hosted in Canada.',
+		'Inspired by Wunderlist and Trello: free, open source lists and Kanban boards for home and family, private when you want it and shared when you need it. Use My CribList, hosted in Canada, or run it yourself.',
 	url: 'https://www.criblist.ca',
 	license: 'https://www.apache.org/licenses/LICENSE-2.0',
 	isAccessibleForFree: true,
@@ -54,7 +54,7 @@ export default defineConfig({
 		starlight({
 			title: 'CribList',
 			description:
-				'Free, open source lists and Kanban boards for home and family: Wunderlist speed for daily lists, Trello boards when a project grows up, private when you want it and shared when you need it. Self-host it, or use My CribList — hosted in Canada, free.',
+				'Inspired by Wunderlist and Trello: free lists and Kanban boards for home and family, private when you want it and shared when you need it. Use My CribList, hosted in Canada, or run it yourself.',
 			logo: {
 				light: './src/assets/crest.svg',
 				dark: './src/assets/crest-dark.svg',
