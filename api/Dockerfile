@@ -10,12 +10,9 @@ WORKDIR /app
 
 # The lockfile decides every version, not the registry-of-the-day. `npm ci
 # --workspace api` pulls root plus api deps; the web workspace is skipped.
-# `scripts/` is copied because `npm ci` runs the root `prepare` script,
-# which no-ops outside a git checkout.
 COPY package.json package-lock.json ./
 COPY api/package.json api/
 COPY web/package.json web/
-COPY scripts ./scripts
 RUN npm ci --workspace api
 
 WORKDIR /app/api

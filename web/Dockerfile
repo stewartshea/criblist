@@ -5,12 +5,10 @@ WORKDIR /app
 # One lockfile covers both workspaces; `npm ci --workspace web` installs
 # exactly the tree CI tests — resolved by the lockfile, not freshly from
 # every range on each build. The api workspace's native builds are not pulled
-# in. `scripts/` is copied because `npm ci` runs the root `prepare` script,
-# which no-ops outside a git checkout.
+# in.
 COPY package.json package-lock.json ./
 COPY api/package.json api/
 COPY web/package.json web/
-COPY scripts ./scripts
 RUN npm ci --workspace web
 
 WORKDIR /app/web
