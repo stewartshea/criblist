@@ -2,7 +2,7 @@
 	// The workspace switcher: five smart views, then the private space, then the
 	// family space. Rendered two ways — a static desktop column and (inside the
 	// layout) the sliding mobile drawer — from this one body.
-	import { Plus, Lock, Users, Trash2, History, Settings as SettingsIcon } from 'lucide-svelte';
+	import { Plus, Lock, Users, Trash2, History, Settings as SettingsIcon, LayoutTemplate } from 'lucide-svelte';
 	import { SMART_VIEW_ICONS, type IconComponent } from '$lib/icons';
 	import ContainerIcon from './ContainerIcon.svelte';
 	import { appStore, privateContainers, familyContainers, smartCounts } from '$lib/stores/app';
@@ -45,6 +45,9 @@
 	function isActivityActive(): boolean {
 		return $uiStore.selection.kind === 'activity';
 	}
+	function isTemplatesActive(): boolean {
+		return $uiStore.selection.kind === 'templates';
+	}
 	function isContainerActive(c: Container): boolean {
 		return (
 			$uiStore.selection.kind === 'container' &&
@@ -64,6 +67,11 @@
 	}
 	function selectActivity() {
 		uiActions.selectActivity();
+		onGoWorkspace();
+		onNavigate();
+	}
+	function selectTemplates() {
+		uiActions.selectTemplates();
 		onGoWorkspace();
 		onNavigate();
 	}
@@ -177,6 +185,27 @@
 	{/each}
 
 	<div class="mt-auto pt-4">
+		<button
+			type="button"
+			class="{itemBase} w-full px-2.5 {isTemplatesActive()
+				? 'bg-primary text-on-primary shadow-sm'
+				: 'text-ink-soft hover:text-ink hover:bg-surface2'}"
+			aria-current={isTemplatesActive() ? 'page' : undefined}
+			title={collapsed ? 'Templates' : undefined}
+			on:click={selectTemplates}
+		>
+			<LayoutTemplate size={16} strokeWidth={2.2} class="shrink-0" />
+			{#if !collapsed}
+				<span class="flex-1 truncate text-left">Templates</span>
+				{#if ($appStore.family?.templateCount ?? 0) > 0}
+					<span class="shrink-0 rounded-full bg-surface2 px-1.5 text-[11px] font-bold text-ink-soft">
+						{$appStore.family?.templateCount}
+					</span>
+				{/if}
+			{:else if ($appStore.family?.templateCount ?? 0) > 0}
+				<span class="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-accent"></span>
+			{/if}
+		</button>
 		<button
 			type="button"
 			class="{itemBase} w-full px-2.5 {isActivityActive()

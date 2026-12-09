@@ -18,6 +18,7 @@ import { purgeAllFamilies } from './trash';
 import { authRoutes } from './routes/auth';
 import { familyRoutes } from './routes/families';
 import { settingsRoutes } from './routes/settings';
+import { templateRoutes } from './routes/templates';
 import { workspaceRoutes } from './routes/workspace';
 import mcpRoutes from './routes/mcp';
 import { createMcpEndpoint } from './mcp/handler';
@@ -52,6 +53,8 @@ app.route('/api/v1/families', familyRoutes);
 app.route('/api/v1/mcp', mcpRoutes);
 // Platform-admin instance settings + read-only system/registry views.
 app.route('/api/v1/settings', settingsRoutes);
+// Reusable List & Project templates (built-in gallery + custom templates).
+app.route('/api/v1/templates', templateRoutes);
 // workspaceRoutes owns /api/v1/bootstrap, /projects, /lists, /columns, /tasks,
 // /subtasks. Mounted last so the more specific groups above win.
 app.route('/api/v1', workspaceRoutes);

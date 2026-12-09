@@ -37,6 +37,8 @@ export interface Family {
 	trashRetentionDays?: number;
 	/** Deleted projects + lists visible to this account, for the sidebar badge. */
 	trashCount?: number;
+	/** Custom templates visible to this account, for the sidebar badge. */
+	templateCount?: number;
 }
 
 export interface TrashItem {
@@ -79,7 +81,8 @@ export type ActivityEntityType =
 	| 'member'
 	| 'invitation'
 	| 'household'
-	| 'family';
+	| 'family'
+	| 'template';
 
 /** One entry in the family activity stream (see `api/src/activity.ts`). */
 export interface ActivityEvent {
@@ -196,6 +199,8 @@ export interface Container {
 	deletedAt?: string | null;
 	/** Set when the container is archived but not deleted. */
 	archivedAt?: string | null;
+	/** The custom template this container was instantiated from, or null. */
+	sourceTemplateId?: number | null;
 	_pending?: boolean;
 }
 
@@ -229,4 +234,101 @@ let tempCounter = 0;
 export function localId(): number {
 	tempCounter += 1;
 	return -(Math.floor(Math.random() * 1_000_000) * 1_000_000 + tempCounter);
+}
+
+// ---------------------------------------------------------------------------
+// Reusable List & Project templates (see api/src/templates.ts)
+//
+// A template captures a workflow once — columns, tasks, subtasks, notes,
+// labels, priorities, view/sort defaults — so a household can stamp it out
+// again and again. Two tiers share one shape: code-defined built-in gallery
+// templates (`isBuiltIn: true`, id `builtin:<slug>`) and custom templates that
+// live in the family database (id is the numeric row as a string).
+// ---------------------------------------------------------------------------
+
+/** A column definition inside a template blueprint. */
+export interface TemplateColumn {
+	title: string;
+	color?: string | null;
+	wipLimit?: number | null;
+	position?: number;
+}
+
+/** A subtask definition inside a template task. */
+export interface TemplateSubtask {
+	title: string;
+	position?: number;
+}
+
+/** A task definition inside a template blueprint. */
+export interface TemplateTask {
+	title: string;
+	notes?: string | null;
+	priority: Priority;
+	labels: string[];
+	/** The index of the blueprint column this task lands in, or null. */
+	columnIndex?: number | null;
+	/** Due date relative to the instantiation anchor (e.g. `+7d`), or null. */
+	dueOffsetDays?: number | null;
+	subtasks: TemplateSubtask[];
+}
+
+/** The columns + tasks a template stamps out. */
+export interface TemplateBlueprint {
+	columns: TemplateColumn[];
+	tasks: TemplateTask[];
+}
+
+/** A built-in gallery or custom template, in one canonical camelCase shape. */
+export interface TemplateRecord {
+	/** `builtin:<slug>` for a gallery template, the numeric id as a string otherwise. */
+	id: string;
+	isBuiltIn: boolean;
+	title: string;
+	description: string | null;
+	category: string | null;
+	kind: ContainerKind;
+	icon: string | null;
+	color: string | null;
+	visibility: Visibility;
+	ownerUserId: string | null;
+	defaultView: ViewMode;
+	sortMode: SortMode;
+	sourceBuiltinId: string | null;
+	position: number;
+	blueprint: TemplateBlueprint;
+	taskCount: number;
+	subtaskCount: number;
+	createdAt: string | null;
+	updatedAt: string | null;
+}
+
+/** The summary of how a container differs from a template's blueprint. */
+export interface TemplateDiff {
+	added: number;
+	removed: number;
+	updated: number;
+	totalTasks: number;
+	addedTitles: string[];
+	removedTitles: string[];
+	updatedTitles: string[];
+}
+
+export interface TemplatesListResponse {
+	builtIn: TemplateRecord[];
+	custom: TemplateRecord[];
+	categories: string[];
+}
+
+/** The container + tasks a template instantiation produced. */
+export interface InstantiateTemplateResponse {
+	kind: ContainerKind;
+	container: Container;
+	tasks: Task[];
+}
+
+export interface SyncTemplateResponse {
+	diff: TemplateDiff;
+	template: TemplateRecord;
+	dryRun: boolean;
 }

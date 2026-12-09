@@ -19,6 +19,7 @@ import {
   subtaskShape,
   taskShape,
 } from './workspace-core';
+import { parseBlueprint, templateBlueprintSchema } from './templates';
 
 export const FAMILY_EXPORT_FORMAT = 'criblist-family-export';
 export const FAMILY_EXPORT_VERSION = 1;
@@ -52,6 +53,7 @@ const projectSchema = z.object({
   ownerUserId: nullableString,
   defaultView: viewSchema.default('board'),
   sortMode: sortModeSchema.default('manual'),
+  sourceTemplateId: z.number().int().nullish(),
   archivedAt: nullableString,
   position: z.number().default(0),
   createdAt: nullableString,
@@ -68,6 +70,7 @@ const listSchema = z.object({
   ownerUserId: nullableString,
   defaultView: viewSchema.default('list'),
   sortMode: sortModeSchema.default('manual'),
+  sourceTemplateId: z.number().int().nullish(),
   archivedAt: nullableString,
   position: z.number().default(0),
   createdAt: nullableString,
@@ -119,6 +122,25 @@ const taskSchema = z.object({
   subtasks: z.array(subtaskSchema).default([]),
 });
 
+const templateSchema = z.object({
+  id: z.number().int(),
+  title: z.string().min(1),
+  description: nullableString,
+  category: nullableString,
+  kind: z.enum(['list', 'project']),
+  icon: nullableString,
+  color: nullableString,
+  visibility: visibilitySchema.default('family'),
+  ownerUserId: nullableString,
+  defaultView: viewSchema.default('list'),
+  sortMode: sortModeSchema.default('manual'),
+  sourceBuiltinId: nullableString,
+  position: z.number().default(0),
+  blueprint: templateBlueprintSchema.default({ columns: [], tasks: [] }),
+  createdAt: nullableString,
+  updatedAt: nullableString,
+});
+
 export const familyExportSchema = z.object({
   format: z.string().optional(),
   version: z.number().int().optional(),
@@ -128,6 +150,7 @@ export const familyExportSchema = z.object({
     .partial()
     .optional(),
   members: z.array(memberSchema).default([]),
+  templates: z.array(templateSchema).default([]),
   projects: z.array(projectSchema).default([]),
   lists: z.array(listSchema).default([]),
   columns: z.array(columnSchema).default([]),
@@ -144,6 +167,7 @@ export interface FamilyExport {
   family: { id: string; name: string | null };
   counts: {
     members: number;
+    templates: number;
     projects: number;
     lists: number;
     columns: number;
@@ -151,6 +175,7 @@ export interface FamilyExport {
     subtasks: number;
   };
   members: Array<Record<string, unknown>>;
+  templates: Array<Record<string, unknown>>;
   projects: Array<Record<string, unknown>>;
   lists: Array<Record<string, unknown>>;
   columns: Array<Record<string, unknown>>;
@@ -191,9 +216,12 @@ export async function buildFamilyExport(
   const taskSql = options.includePrivate
     ? 'SELECT * FROM tasks ORDER BY position, id'
     : "SELECT * FROM tasks WHERE (visibility = 'family' OR owner_user_id = ?) ORDER BY position, id";
+  const templateSql = options.includePrivate
+    ? 'SELECT * FROM templates ORDER BY position, id'
+    : "SELECT * FROM templates WHERE (visibility = 'family' OR owner_user_id = ?) ORDER BY position, id";
   const args = options.includePrivate ? [] : [userId];
 
-  const [projectRes, listRes, taskRes, memberRes] = await Promise.all([
+  const [projectRes, listRes, taskRes, memberRes, templateRes] = await Promise.all([
     db.execute({ sql: projectSql, args }),
     db.execute({ sql: listSql, args }),
     db.execute({ sql: taskSql, args }),
@@ -202,6 +230,7 @@ export async function buildFamilyExport(
             FROM family_members WHERE household_id = ? ORDER BY id`,
       args: [NAMESPACE_HOUSEHOLD_ID],
     }),
+    db.execute({ sql: templateSql, args }),
   ]);
 
   const projects = projectRes.rows.map((r) => projectShape(r));
@@ -252,6 +281,25 @@ export async function buildFamilyExport(
     0,
   );
 
+  const templates = (templateRes.rows as any[]).map((row) => ({
+    id: Number(row.id),
+    title: row.title,
+    description: row.description ?? null,
+    category: row.category ?? null,
+    kind: row.kind,
+    icon: row.icon ?? null,
+    color: row.color ?? null,
+    visibility: row.visibility,
+    ownerUserId: row.owner_user_id,
+    defaultView: row.default_view,
+    sortMode: row.sort_mode ?? 'manual',
+    sourceBuiltinId: row.source_builtin_id ?? null,
+    position: Number(row.position ?? 0),
+    blueprint: parseBlueprint(row.blueprint_json),
+    createdAt: row.created_at ?? null,
+    updatedAt: row.updated_at ?? null,
+  }));
+
   return {
     format: FAMILY_EXPORT_FORMAT,
     version: FAMILY_EXPORT_VERSION,
@@ -260,6 +308,7 @@ export async function buildFamilyExport(
     family: { id: options.familyId, name: options.familyName ?? null },
     counts: {
       members: members.length,
+      templates: templates.length,
       projects: projects.length,
       lists: lists.length,
       columns: columns.length,
@@ -267,6 +316,7 @@ export async function buildFamilyExport(
       subtasks,
     },
     members,
+    templates,
     projects,
     lists,
     columns,
@@ -276,6 +326,7 @@ export async function buildFamilyExport(
 
 export interface RestoreFamilyResult {
   members: number;
+  templates: number;
   projects: number;
   lists: number;
   columns: number;
@@ -315,11 +366,15 @@ export async function restoreFamily(
     await tx.execute({ sql: 'DELETE FROM board_columns' });
     await tx.execute({ sql: 'DELETE FROM lists' });
     await tx.execute({ sql: 'DELETE FROM projects' });
+    // Templates are parented by nobody, but lists/projects reference them, so
+    // they must go after those children are gone.
+    await tx.execute({ sql: 'DELETE FROM templates' });
     await tx.execute({ sql: 'DELETE FROM family_members' });
 
     const projectIds = new Set(payload.projects.map((p) => p.id));
     const listIds = new Set(payload.lists.map((l) => l.id));
     const columnIds = new Set(payload.columns.map((c) => c.id));
+    const templateIds = new Set(payload.templates.map((t) => t.id));
 
     // ── Members ───────────────────────────────────────────────────────────
     for (const m of payload.members) {
@@ -341,11 +396,40 @@ export async function restoreFamily(
       });
     }
 
+    // ── Templates ─────────────────────────────────────────────────────────
+    // Inserted before projects/lists so their source_template_id references
+    // resolve. Visibility/owner_user_id are re-applied exactly as given.
+    for (const t of payload.templates) {
+      await tx.execute({
+        sql: `INSERT INTO templates (id, title, description, category, kind, icon, color, visibility, owner_user_id, default_view, sort_mode, source_builtin_id, blueprint_json, position, created_at, updated_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        args: [
+          t.id,
+          t.title,
+          t.description ?? null,
+          t.category ?? null,
+          t.kind,
+          t.icon ?? null,
+          t.color ?? null,
+          t.visibility,
+          t.ownerUserId ?? fallbackOwner,
+          t.defaultView,
+          t.sortMode ?? 'manual',
+          t.sourceBuiltinId ?? null,
+          JSON.stringify(t.blueprint ?? { columns: [], tasks: [] }),
+          t.position,
+          t.createdAt ?? now,
+          t.updatedAt ?? now,
+        ],
+      });
+    }
+
     // ── Projects ──────────────────────────────────────────────────────────
     for (const p of payload.projects) {
+      const sourceTemplateId = idOrNull(p.sourceTemplateId);
       await tx.execute({
-        sql: `INSERT INTO projects (id, title, description, icon, color, visibility, owner_user_id, default_view, sort_mode, archived_at, position, created_at, updated_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        sql: `INSERT INTO projects (id, title, description, icon, color, visibility, owner_user_id, default_view, sort_mode, source_template_id, archived_at, position, created_at, updated_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         args: [
           p.id,
           p.title,
@@ -356,6 +440,7 @@ export async function restoreFamily(
           p.ownerUserId ?? fallbackOwner,
           p.defaultView,
           p.sortMode ?? 'manual',
+          sourceTemplateId !== null && templateIds.has(sourceTemplateId) ? sourceTemplateId : null,
           p.archivedAt ?? null,
           p.position,
           p.createdAt ?? now,
@@ -367,9 +452,10 @@ export async function restoreFamily(
     // ── Lists ─────────────────────────────────────────────────────────────
     for (const l of payload.lists) {
       const projectId = idOrNull(l.projectId);
+      const sourceTemplateId = idOrNull(l.sourceTemplateId);
       await tx.execute({
-        sql: `INSERT INTO lists (id, project_id, title, icon, color, visibility, owner_user_id, default_view, sort_mode, archived_at, position, created_at, updated_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        sql: `INSERT INTO lists (id, project_id, title, icon, color, visibility, owner_user_id, default_view, sort_mode, source_template_id, archived_at, position, created_at, updated_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         args: [
           l.id,
           projectId !== null && projectIds.has(projectId) ? projectId : null,
@@ -380,6 +466,7 @@ export async function restoreFamily(
           l.ownerUserId ?? fallbackOwner,
           l.defaultView,
           l.sortMode ?? 'manual',
+          sourceTemplateId !== null && templateIds.has(sourceTemplateId) ? sourceTemplateId : null,
           l.archivedAt ?? null,
           l.position,
           l.createdAt ?? now,
@@ -455,6 +542,7 @@ export async function restoreFamily(
 
     return {
       members: payload.members.length,
+      templates: payload.templates.length,
       projects: payload.projects.length,
       lists: payload.lists.length,
       columns: payload.columns.length,

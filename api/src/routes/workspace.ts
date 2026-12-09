@@ -58,6 +58,7 @@ const ACTIVITY_ENTITY_TYPES = new Set<ActivityEntityType>([
   'column',
   'task',
   'subtask',
+  'template',
   'member',
   'invitation',
   'household',
@@ -166,6 +167,13 @@ workspaceRoutes.get('/bootstrap', async (c) => {
     args: [userId, userId],
   });
   const trashCount = Number((trashCountRes.rows[0] as any)?.cnt ?? 0);
+  // Custom templates the caller may see: family-shared OR their own private
+  // ones. Built-in gallery templates are code-defined and never counted here.
+  const templateCountRes = await db.execute({
+    sql: "SELECT COUNT(*) AS cnt FROM templates WHERE (visibility = 'family' OR owner_user_id = ?)",
+    args: [userId],
+  });
+  const templateCount = Number((templateCountRes.rows[0] as any)?.cnt ?? 0);
 
   const memberRes = await db.execute({
     sql: `SELECT fm.id, fm.name, fm.member_type, fm.email, fm.avatar, fm.color, fm.user_id, uh.role AS account_role
@@ -292,8 +300,8 @@ workspaceRoutes.get('/bootstrap', async (c) => {
       ? { id: user.id, email: user.email, firstName: user.first_name, lastName: user.last_name, isPlatformAdmin: admin }
       : null,
     family: fam
-      ? { id: fam.family_id, name: fam.name, code: fam.family_code, role, trashRetentionDays, trashCount }
-      : { id: familyId, role, trashRetentionDays, trashCount },
+      ? { id: fam.family_id, name: fam.name, code: fam.family_code, role, trashRetentionDays, trashCount, templateCount }
+      : { id: familyId, role, trashRetentionDays, trashCount, templateCount },
     members,
     projects,
     lists,

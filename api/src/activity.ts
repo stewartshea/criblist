@@ -35,6 +35,7 @@ export type ActivityEntityType =
   | 'column'
   | 'task'
   | 'subtask'
+  | 'template'
   | 'member'
   | 'invitation'
   | 'household'

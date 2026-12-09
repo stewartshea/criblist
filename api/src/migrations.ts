@@ -384,4 +384,61 @@ export const FAMILY_MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    // Reusable List & Project templates.
+    //
+    // A template captures a multi-step workflow once — columns, tasks, subtasks,
+    // notes, labels, priorities, and view/sort defaults — so a household can
+    // stamp it out again and again (year over year) without rebuilding it by
+    // hand. Built-in gallery templates are code-defined and never written here;
+    // this table only holds the family's own custom templates.
+    //
+    // Like every other row in the file, a template carries the inner privacy
+    // boundary: `visibility` ('private' | 'family') plus `owner_user_id`, so the
+    // same `(visibility = 'family' OR owner_user_id = ?)` predicate applies.
+    //
+    // `source_template_id` on lists/projects records the lineage of an
+    // instantiated container back to the custom template it came from
+    // (`ON DELETE SET NULL`, so deleting a template never breaks a live list).
+    // Guarded with `run` because SQLite has no ADD COLUMN IF NOT EXISTS and a
+    // database provisioned at v1 already carries the original columns.
+    version: 5,
+    name: 'family-templates',
+    run: (raw) => {
+      raw.exec(`
+        CREATE TABLE IF NOT EXISTS templates (
+          id                INTEGER PRIMARY KEY AUTOINCREMENT,
+          title             TEXT NOT NULL,
+          description       TEXT,
+          category          TEXT,
+          kind              TEXT NOT NULL CHECK (kind IN ('list', 'project')),
+          icon              TEXT,
+          color             TEXT,
+          visibility        TEXT NOT NULL DEFAULT 'family' CHECK (visibility IN ('private', 'family')),
+          owner_user_id     TEXT NOT NULL,
+          default_view      TEXT NOT NULL DEFAULT 'list' CHECK (default_view IN ('list', 'board')),
+          sort_mode         TEXT NOT NULL DEFAULT 'manual',
+          source_builtin_id TEXT,
+          blueprint_json    TEXT NOT NULL DEFAULT '{}',
+          position          INTEGER NOT NULL DEFAULT 0,
+          created_at        TEXT,
+          updated_at        TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_templates_visibility ON templates(visibility, owner_user_id);
+      `);
+
+      const listColumns = raw.pragma('table_info(lists)') as Array<{ name: string }>;
+      if (!listColumns.some((c) => c.name === 'source_template_id')) {
+        raw.exec(
+          'ALTER TABLE lists ADD COLUMN source_template_id INTEGER REFERENCES templates(id) ON DELETE SET NULL',
+        );
+      }
+      const projectColumns = raw.pragma('table_info(projects)') as Array<{ name: string }>;
+      if (!projectColumns.some((c) => c.name === 'source_template_id')) {
+        raw.exec(
+          'ALTER TABLE projects ADD COLUMN source_template_id INTEGER REFERENCES templates(id) ON DELETE SET NULL',
+        );
+      }
+    },
+  },
 ];

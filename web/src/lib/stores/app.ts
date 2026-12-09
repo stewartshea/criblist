@@ -22,7 +22,17 @@ import {
 	type TaskCreate,
 	type TaskUpdate
 } from '$lib/api';
-import type { Column, Container, Family, Member, SmartView, Subtask, Task, User } from '$lib/types';
+import type {
+	Column,
+	Container,
+	Family,
+	InstantiateTemplateResponse,
+	Member,
+	SmartView,
+	Subtask,
+	Task,
+	User
+} from '$lib/types';
 import {
 	DEFAULT_LIST_COLUMNS,
 	DEFAULT_PROJECT_COLUMNS,
@@ -284,8 +294,16 @@ export async function loadApp(): Promise<void> {
 	try {
 		const data = await bootstrapAPI.get();
 		const containers: Container[] = [
-			...(data.projects ?? []).map((p) => ({ ...p, kind: 'project' as const })),
-			...(data.lists ?? []).map((l) => ({ ...l, kind: 'list' as const }))
+			...(data.projects ?? []).map((p) => ({
+				...p,
+				kind: 'project' as const,
+				sourceTemplateId: p.sourceTemplateId ?? null
+			})),
+			...(data.lists ?? []).map((l) => ({
+				...l,
+				kind: 'list' as const,
+				sourceTemplateId: l.sourceTemplateId ?? null
+			}))
 		].sort(byPosition);
 		const tasks: Task[] = (data.tasks ?? []).map((t) =>
 			withCounts({ ...t }, (t.subtasks ?? []).slice().sort(byPosition))
@@ -729,6 +747,71 @@ export const containerActions = {
 		} catch (err) {
 			fail(errorMessage(err, 'Could not delete the column.'));
 		}
+	}
+};
+
+// ---------------------------------------------------------------------------
+// Template-driven app-store updates
+// ---------------------------------------------------------------------------
+
+/**
+ * Actions that keep the workspace in step with the template flows: adopt a
+ * freshly instantiated container, record a container↔template link, and keep
+ * the sidebar's template count honest — all without a full bootstrap reload.
+ */
+export const appActions = {
+	/**
+	 * Insert a newly instantiated container and its tasks into the store, then
+	 * open it. Idempotent per `(kind, id)` so a re-run never duplicates rows.
+	 */
+	adoptInstantiatedContainer(res: InstantiateTemplateResponse): Container {
+		const container: Container = {
+			...res.container,
+			kind: res.kind,
+			sourceTemplateId: res.container.sourceTemplateId ?? null
+		};
+		const tasks: Task[] = (res.tasks ?? []).map((t) =>
+			withCounts({ ...t }, (t.subtasks ?? []).slice().sort(byPosition))
+		);
+		const belongs = (t: Task): boolean =>
+			container.kind === 'project' ? t.projectId === container.id : t.listId === container.id;
+		appStore.update((s) => ({
+			...s,
+			containers: [
+				...s.containers.filter((c) => !(c.kind === container.kind && c.id === container.id)),
+				container
+			],
+			tasks: [...s.tasks.filter((t) => !belongs(t)), ...tasks]
+		}));
+		uiActions.selectContainer(container.kind, container.id, container.defaultView);
+		return container;
+	},
+
+	/** Point a container at the custom template it was saved from. */
+	setContainerSourceTemplate(
+		kind: Container['kind'],
+		id: number,
+		sourceTemplateId: number | null
+	): void {
+		appStore.update((s) => ({
+			...s,
+			containers: s.containers.map((c) =>
+				c.kind === kind && c.id === id ? { ...c, sourceTemplateId } : c
+			)
+		}));
+	},
+
+	/** Nudge the family's visible custom-template count (after create/delete). */
+	bumpTemplateCount(delta = 1): void {
+		appStore.update((s) => ({
+			...s,
+			family: s.family
+				? {
+						...s.family,
+						templateCount: Math.max(0, (s.family.templateCount ?? 0) + delta)
+					}
+				: s.family
+		}));
 	}
 };
 
