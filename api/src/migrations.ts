@@ -361,4 +361,27 @@ export const FAMILY_MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_activity_events_entity ON activity_events(entity_type, entity_id);
     `,
   },
+  {
+    // A persisted ordering per list and project so one family member (or an
+    // organizing MCP agent) can set "sort by label" once and every household
+    // device sees the same grouping. `manual` preserves the existing
+    // `position` order. Guarded with `run` because SQLite has no ADD COLUMN IF
+    // NOT EXISTS: a database provisioned at an earlier version already carries
+    // the original columns and the adds must be a no-op there.
+    //
+    // The value set is validated in the routes with zod; the column itself only
+    // carries a default so an older row reads as `manual`.
+    version: 4,
+    name: 'family-container-sort-mode',
+    run: (raw) => {
+      const projectColumns = raw.pragma('table_info(projects)') as Array<{ name: string }>;
+      if (!projectColumns.some((c) => c.name === 'sort_mode')) {
+        raw.exec("ALTER TABLE projects ADD COLUMN sort_mode TEXT NOT NULL DEFAULT 'manual'");
+      }
+      const listColumns = raw.pragma('table_info(lists)') as Array<{ name: string }>;
+      if (!listColumns.some((c) => c.name === 'sort_mode')) {
+        raw.exec("ALTER TABLE lists ADD COLUMN sort_mode TEXT NOT NULL DEFAULT 'manual'");
+      }
+    },
+  },
 ];

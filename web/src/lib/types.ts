@@ -12,6 +12,9 @@ export type ViewMode = 'list' | 'board';
 
 export type Priority = 'low' | 'normal' | 'high' | 'urgent';
 
+/** A persisted container (list/project) ordering. `manual` is the position order. */
+export type SortMode = 'manual' | 'label' | 'due' | 'priority' | 'alpha';
+
 export type SmartView = 'my_day' | 'starred' | 'inbox' | 'assigned' | 'upcoming';
 
 export interface User {
@@ -180,6 +183,8 @@ export interface Container {
 	color: string | null;
 	visibility: Visibility;
 	defaultView: ViewMode;
+	/** The persisted ordering everyone in the household sees. */
+	sortMode: SortMode;
 	/** For lists nested inside a project; null for a top-level list. */
 	projectId: number | null;
 	ownerUserId: string;

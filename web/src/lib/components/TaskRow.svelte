@@ -5,7 +5,7 @@
 	import { Star, Check, Sun, Lock, Users, CalendarDays, Flag, FileText } from 'lucide-svelte';
 	import { containerOf, taskActions, appStore } from '$lib/stores/app';
 	import { uiActions } from '$lib/stores/ui';
-	import { containerTitle, dueTone, formatDue, PRIORITY_LABEL, stripClass } from '$lib/format';
+	import { containerTitle, dueTone, formatDue, labelColorClass, PRIORITY_LABEL } from '$lib/format';
 	import { todayIso, type Member, type Task } from '$lib/types';
 	import Avatar from './Avatar.svelte';
 	import ContainerIcon from './ContainerIcon.svelte';
@@ -107,9 +107,9 @@
 				</span>
 			{/if}
 
-			{#each task.labels as label, i (label)}
+			{#each task.labels as label (label)}
 				<span class="{pill} bg-surface2 text-ink-soft">
-					<span class="h-1.5 w-1.5 rounded-full {stripClass(i)}" aria-hidden="true"></span>
+					<span class="h-1.5 w-1.5 rounded-full {labelColorClass(label)}" aria-hidden="true"></span>
 					{label}
 				</span>
 			{/each}

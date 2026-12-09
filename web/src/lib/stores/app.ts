@@ -29,6 +29,7 @@ import {
 	localId,
 	todayIso
 } from '$lib/types';
+import { distinctLabels } from '$lib/format';
 import { fail, notify } from './feedback';
 import { uiActions } from './ui';
 
@@ -219,12 +220,26 @@ export const familyContainers = derived(appStore, ($a) =>
 		.sort(byPosition)
 );
 
-/** Every distinct label in use, for the sheet's label suggestions. */
+/**
+ * Every distinct label in use, canonicalized and deduped case-insensitively,
+ * for the sheet's label suggestions.
+ */
 export const allLabels = derived(appStore, ($a) => {
 	const set = new Set<string>();
 	for (const t of $a.tasks) for (const l of t.labels ?? []) set.add(l);
-	return [...set].sort((x, y) => x.localeCompare(y));
+	return distinctLabels(set);
 });
+
+/** The distinct labels already used by tasks in one container (labels first). */
+export function labelsForContainer(state: AppState, container: Container): string[] {
+	return distinctLabels(
+		state.tasks
+			.filter((t) =>
+				container.kind === 'project' ? t.projectId === container.id : t.listId === container.id
+			)
+			.flatMap((t) => t.labels ?? [])
+	);
+}
 
 function smartSort(a: Task, b: Task): number {
 	const ad = a.dueDate ?? '9999-12-31';

@@ -5,13 +5,19 @@
 	// fight two axes of scrolling.
 	import { Plus, X } from 'lucide-svelte';
 	import { appStore, columnsFor, containerActions, taskActions } from '$lib/stores/app';
+	import { sortTasks, taskMatchesLabels } from '$lib/sort';
 	import type { TaskCreate } from '$lib/api';
-	import type { Column, Container, Task } from '$lib/types';
+	import type { Column, Container, SortMode, Task } from '$lib/types';
 	import TaskCard from './TaskCard.svelte';
+	import LabelFilterBar from './LabelFilterBar.svelte';
 	import Modal from './Modal.svelte';
 
 	export let container: Container;
 	export let tasks: Task[] = [];
+	export let sortMode: SortMode = 'manual';
+	export let activeLabels: string[] = [];
+	export let onToggleLabel: (key: string) => void = () => {};
+	export let onClearLabels: () => void = () => {};
 
 	let dragTaskId: number | null = null;
 	let dragOverColumn: number | null = null;
@@ -32,9 +38,13 @@
 		if (t.columnId !== null && columns.some((c) => c.id === t.columnId)) return t.columnId;
 		return columns[0].id;
 	}
+	$: visibleTasks = tasks.filter((t) => taskMatchesLabels(t, activeLabels));
 	$: grouped = columns.map((column) => ({
 		column,
-		items: tasks.filter((t) => bucketFor(t) === column.id).sort((a, b) => a.position - b.position)
+		items: sortTasks(
+			visibleTasks.filter((t) => bucketFor(t) === column.id),
+			sortMode
+		)
 	}));
 
 	function onDragStart(event: DragEvent, task: Task) {
@@ -101,6 +111,10 @@
 		document.getElementById(`lane-${id}`)?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
 	}
 </script>
+
+<div class="mb-3">
+	<LabelFilterBar tasks={tasks} {activeLabels} onToggle={onToggleLabel} onClear={onClearLabels} />
+</div>
 
 <!-- Mobile column switcher -->
 {#if columns.length > 1}

@@ -30,6 +30,7 @@ const nullableString = z.string().nullish();
 const visibilitySchema = z.enum(['private', 'family']);
 const viewSchema = z.enum(['list', 'board']);
 const prioritySchema = z.enum(['low', 'normal', 'high', 'urgent']);
+const sortModeSchema = z.enum(['manual', 'label', 'due', 'priority', 'alpha']);
 
 const memberSchema = z.object({
   id: z.number().int(),
@@ -50,6 +51,7 @@ const projectSchema = z.object({
   visibility: visibilitySchema.default('family'),
   ownerUserId: nullableString,
   defaultView: viewSchema.default('board'),
+  sortMode: sortModeSchema.default('manual'),
   archivedAt: nullableString,
   position: z.number().default(0),
   createdAt: nullableString,
@@ -65,6 +67,7 @@ const listSchema = z.object({
   visibility: visibilitySchema.default('family'),
   ownerUserId: nullableString,
   defaultView: viewSchema.default('list'),
+  sortMode: sortModeSchema.default('manual'),
   archivedAt: nullableString,
   position: z.number().default(0),
   createdAt: nullableString,
@@ -341,8 +344,8 @@ export async function restoreFamily(
     // ── Projects ──────────────────────────────────────────────────────────
     for (const p of payload.projects) {
       await tx.execute({
-        sql: `INSERT INTO projects (id, title, description, icon, color, visibility, owner_user_id, default_view, archived_at, position, created_at, updated_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        sql: `INSERT INTO projects (id, title, description, icon, color, visibility, owner_user_id, default_view, sort_mode, archived_at, position, created_at, updated_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         args: [
           p.id,
           p.title,
@@ -352,6 +355,7 @@ export async function restoreFamily(
           p.visibility,
           p.ownerUserId ?? fallbackOwner,
           p.defaultView,
+          p.sortMode ?? 'manual',
           p.archivedAt ?? null,
           p.position,
           p.createdAt ?? now,
@@ -364,8 +368,8 @@ export async function restoreFamily(
     for (const l of payload.lists) {
       const projectId = idOrNull(l.projectId);
       await tx.execute({
-        sql: `INSERT INTO lists (id, project_id, title, icon, color, visibility, owner_user_id, default_view, archived_at, position, created_at, updated_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        sql: `INSERT INTO lists (id, project_id, title, icon, color, visibility, owner_user_id, default_view, sort_mode, archived_at, position, created_at, updated_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         args: [
           l.id,
           projectId !== null && projectIds.has(projectId) ? projectId : null,
@@ -375,6 +379,7 @@ export async function restoreFamily(
           l.visibility,
           l.ownerUserId ?? fallbackOwner,
           l.defaultView,
+          l.sortMode ?? 'manual',
           l.archivedAt ?? null,
           l.position,
           l.createdAt ?? now,

@@ -21,6 +21,7 @@ import type {
 	Family,
 	Member,
 	Priority,
+	SortMode,
 	Subtask,
 	Task,
 	TrashItem,
@@ -498,6 +499,7 @@ export interface ContainerCreate {
 	color?: string | null;
 	visibility?: Visibility;
 	defaultView?: ViewMode;
+	sortMode?: SortMode;
 	position?: number;
 	columns?: ColumnInput[];
 }
@@ -513,6 +515,7 @@ export interface ProjectUpdate {
 	color?: string | null;
 	visibility?: Visibility;
 	defaultView?: ViewMode;
+	sortMode?: SortMode;
 	position?: number;
 	archived?: boolean;
 }
@@ -527,6 +530,7 @@ export interface ListUpdate {
 	color?: string | null;
 	visibility?: Visibility;
 	defaultView?: ViewMode;
+	sortMode?: SortMode;
 	projectId?: number | null;
 	position?: number;
 	archived?: boolean;

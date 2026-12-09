@@ -10,6 +10,8 @@ import type { SqliteFacade } from './db-core';
 export type Visibility = 'private' | 'family';
 export type ProjectView = 'list' | 'board';
 export type Priority = 'low' | 'normal' | 'high' | 'urgent';
+/** A persisted container ordering. `manual` is the existing `position` order. */
+export type SortMode = 'manual' | 'label' | 'due' | 'priority' | 'alpha';
 
 export interface ColumnInput {
   title: string;
@@ -51,6 +53,7 @@ export function projectShape(row: any) {
     visibility: row.visibility,
     ownerUserId: row.owner_user_id,
     defaultView: row.default_view,
+    sortMode: (row.sort_mode ?? 'manual') as SortMode,
     archivedAt: row.archived_at ?? null,
     deletedAt: row.deleted_at ?? null,
     position: Number(row.position ?? 0),
@@ -69,6 +72,7 @@ export function listShape(row: any) {
     visibility: row.visibility,
     ownerUserId: row.owner_user_id,
     defaultView: row.default_view,
+    sortMode: (row.sort_mode ?? 'manual') as SortMode,
     archivedAt: row.archived_at ?? null,
     deletedAt: row.deleted_at ?? null,
     position: Number(row.position ?? 0),
@@ -170,6 +174,7 @@ export interface CreateProjectInput {
   visibility?: Visibility;
   ownerUserId: string;
   defaultView?: ProjectView;
+  sortMode?: SortMode;
   position?: number;
   columns?: Array<ColumnInput | string> | null;
 }
@@ -177,8 +182,8 @@ export interface CreateProjectInput {
 export async function createProject(db: SqliteFacade, input: CreateProjectInput): Promise<number> {
   const now = isoNow();
   const res = await db.execute({
-    sql: `INSERT INTO projects (title, description, icon, color, visibility, owner_user_id, default_view, position, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    sql: `INSERT INTO projects (title, description, icon, color, visibility, owner_user_id, default_view, sort_mode, position, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     args: [
       input.title,
       input.description ?? null,
@@ -187,6 +192,7 @@ export async function createProject(db: SqliteFacade, input: CreateProjectInput)
       input.visibility ?? 'family',
       input.ownerUserId,
       input.defaultView ?? 'board',
+      input.sortMode ?? 'manual',
       input.position ?? 0,
       now,
       now,
@@ -209,6 +215,7 @@ export interface CreateListInput {
   visibility?: Visibility;
   ownerUserId: string;
   defaultView?: ProjectView;
+  sortMode?: SortMode;
   position?: number;
   columns?: Array<ColumnInput | string> | null;
 }
@@ -216,8 +223,8 @@ export interface CreateListInput {
 export async function createList(db: SqliteFacade, input: CreateListInput): Promise<number> {
   const now = isoNow();
   const res = await db.execute({
-    sql: `INSERT INTO lists (project_id, title, icon, color, visibility, owner_user_id, default_view, position, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    sql: `INSERT INTO lists (project_id, title, icon, color, visibility, owner_user_id, default_view, sort_mode, position, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     args: [
       input.projectId ?? null,
       input.title,
@@ -226,6 +233,7 @@ export async function createList(db: SqliteFacade, input: CreateListInput): Prom
       input.visibility ?? 'family',
       input.ownerUserId,
       input.defaultView ?? 'list',
+      input.sortMode ?? 'manual',
       input.position ?? 0,
       now,
       now,
