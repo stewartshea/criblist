@@ -54,6 +54,10 @@ export function projectShape(row: any) {
     ownerUserId: row.owner_user_id,
     defaultView: row.default_view,
     sortMode: (row.sort_mode ?? 'manual') as SortMode,
+    sourceTemplateId:
+      row.source_template_id === null || row.source_template_id === undefined
+        ? null
+        : Number(row.source_template_id),
     archivedAt: row.archived_at ?? null,
     deletedAt: row.deleted_at ?? null,
     position: Number(row.position ?? 0),
@@ -73,6 +77,10 @@ export function listShape(row: any) {
     ownerUserId: row.owner_user_id,
     defaultView: row.default_view,
     sortMode: (row.sort_mode ?? 'manual') as SortMode,
+    sourceTemplateId:
+      row.source_template_id === null || row.source_template_id === undefined
+        ? null
+        : Number(row.source_template_id),
     archivedAt: row.archived_at ?? null,
     deletedAt: row.deleted_at ?? null,
     position: Number(row.position ?? 0),
@@ -177,13 +185,15 @@ export interface CreateProjectInput {
   sortMode?: SortMode;
   position?: number;
   columns?: Array<ColumnInput | string> | null;
+  /** The custom template this project was instantiated from, if any. */
+  sourceTemplateId?: number | null;
 }
 
 export async function createProject(db: SqliteFacade, input: CreateProjectInput): Promise<number> {
   const now = isoNow();
   const res = await db.execute({
-    sql: `INSERT INTO projects (title, description, icon, color, visibility, owner_user_id, default_view, sort_mode, position, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    sql: `INSERT INTO projects (title, description, icon, color, visibility, owner_user_id, default_view, sort_mode, source_template_id, position, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     args: [
       input.title,
       input.description ?? null,
@@ -193,6 +203,7 @@ export async function createProject(db: SqliteFacade, input: CreateProjectInput)
       input.ownerUserId,
       input.defaultView ?? 'board',
       input.sortMode ?? 'manual',
+      input.sourceTemplateId ?? null,
       input.position ?? 0,
       now,
       now,
@@ -218,13 +229,15 @@ export interface CreateListInput {
   sortMode?: SortMode;
   position?: number;
   columns?: Array<ColumnInput | string> | null;
+  /** The custom template this list was instantiated from, if any. */
+  sourceTemplateId?: number | null;
 }
 
 export async function createList(db: SqliteFacade, input: CreateListInput): Promise<number> {
   const now = isoNow();
   const res = await db.execute({
-    sql: `INSERT INTO lists (project_id, title, icon, color, visibility, owner_user_id, default_view, sort_mode, position, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    sql: `INSERT INTO lists (project_id, title, icon, color, visibility, owner_user_id, default_view, sort_mode, source_template_id, position, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     args: [
       input.projectId ?? null,
       input.title,
@@ -234,6 +247,7 @@ export async function createList(db: SqliteFacade, input: CreateListInput): Prom
       input.ownerUserId,
       input.defaultView ?? 'list',
       input.sortMode ?? 'manual',
+      input.sourceTemplateId ?? null,
       input.position ?? 0,
       now,
       now,

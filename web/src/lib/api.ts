@@ -18,12 +18,18 @@ import type {
 	ArchivedItem,
 	Column,
 	Container,
+	ContainerKind,
 	Family,
+	InstantiateTemplateResponse,
 	Member,
 	Priority,
 	SortMode,
 	Subtask,
+	SyncTemplateResponse,
 	Task,
+	TemplateBlueprint,
+	TemplateRecord,
+	TemplatesListResponse,
 	TrashItem,
 	User,
 	ViewMode,
@@ -628,6 +634,101 @@ export const subtasksAPI = {
 	update: (id: number, body: { title?: string; completed?: boolean; position?: number }) =>
 		api.patch<{ subtask: Subtask; task: Task }>(`/subtasks/${id}`, body).then((r) => r.data),
 	remove: (id: number) => api.delete(`/subtasks/${id}`).then((r) => r.data)
+};
+
+// ---------------------------------------------------------------------------
+// Templates — the built-in gallery plus the family's custom List/Project
+// templates, and the two "from a container" workflows (see api/src/templates.ts)
+// ---------------------------------------------------------------------------
+
+export interface TemplateCreate {
+	title?: string;
+	description?: string | null;
+	category?: string | null;
+	kind?: ContainerKind;
+	icon?: string | null;
+	color?: string | null;
+	visibility?: Visibility;
+	defaultView?: ViewMode;
+	sortMode?: SortMode;
+	position?: number;
+	/** Fork a built-in gallery template, seeding the fields/blueprint from it. */
+	sourceBuiltinId?: string | null;
+	/** Clone an existing visible custom template. */
+	sourceTemplateId?: number | null;
+	blueprint?: TemplateBlueprint;
+}
+
+export interface TemplateUpdate {
+	title?: string;
+	description?: string | null;
+	category?: string | null;
+	kind?: ContainerKind;
+	icon?: string | null;
+	color?: string | null;
+	visibility?: Visibility;
+	defaultView?: ViewMode;
+	sortMode?: SortMode;
+	position?: number;
+	blueprint?: TemplateBlueprint;
+}
+
+export interface TemplateSaveFromContainer {
+	containerKind: ContainerKind;
+	containerId: number;
+	title?: string;
+	description?: string | null;
+	category?: string | null;
+	visibility?: Visibility;
+	includeCompleted?: boolean;
+	linkContainer?: boolean;
+}
+
+export interface TemplateSyncFromContainer {
+	containerKind: ContainerKind;
+	containerId: number;
+	includeCompleted?: boolean;
+	dryRun?: boolean;
+}
+
+/** A template id is `builtin:<slug>` or a numeric custom id; encode it for a URL. */
+function templatePath(id: string): string {
+	return `/templates/${encodeURIComponent(id)}`;
+}
+
+export const templatesAPI = {
+	list: (params: { category?: string; kind?: ContainerKind } = {}) => {
+		const query: Record<string, string> = {};
+		if (params.category) query.category = params.category;
+		if (params.kind) query.kind = params.kind;
+		return api.get<TemplatesListResponse>('/templates', { params: query }).then((r) => r.data);
+	},
+	get: (id: string) =>
+		api.get<{ template: TemplateRecord }>(templatePath(id)).then((r) => r.data.template),
+	create: (body: TemplateCreate) =>
+		api.post<{ template: TemplateRecord }>('/templates', body).then((r) => r.data.template),
+	update: (id: string, body: TemplateUpdate) =>
+		api.patch<{ template: TemplateRecord }>(templatePath(id), body).then((r) => r.data.template),
+	remove: (id: string) => api.delete(templatePath(id)).then((r) => r.data),
+	duplicate: (id: string, body: { title?: string; visibility?: Visibility } = {}) =>
+		api
+			.post<{ template: TemplateRecord }>(`${templatePath(id)}/duplicate`, body)
+			.then((r) => r.data.template),
+	instantiate: (
+		id: string,
+		body: { title?: string; visibility?: Visibility; anchorDate?: string | null } = {}
+	) =>
+		api
+			.post<InstantiateTemplateResponse>(`${templatePath(id)}/instantiate`, body)
+			.then((r) => r.data),
+	fromContainer: (body: TemplateSaveFromContainer) =>
+		api
+			.post<{ template: TemplateRecord }>('/templates/from-container', body)
+			.then((r) => r.data.template),
+	syncFromContainer: (id: string, body: TemplateSyncFromContainer) =>
+		api
+			.post<SyncTemplateResponse>(`${templatePath(id)}/sync-from-container`, body)
+			.then((r) => r.data)
 };
 
 // ---------------------------------------------------------------------------

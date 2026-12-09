@@ -9,7 +9,8 @@ export type Selection =
 	| { kind: 'smart'; id: SmartView }
 	| { kind: 'container'; containerKind: ContainerKind; id: number }
 	| { kind: 'trash' }
-	| { kind: 'activity' };
+	| { kind: 'activity' }
+	| { kind: 'templates' };
 
 export interface CreateDefaults {
 	kind: ContainerKind;
@@ -139,6 +140,18 @@ export const uiActions = {
 			const next = {
 				...s,
 				selection: { kind: 'activity' as const },
+				mobileNavOpen: false,
+				wideView: false
+			};
+			persist(next);
+			return next;
+		});
+	},
+	selectTemplates() {
+		uiStore.update((s) => {
+			const next = {
+				...s,
+				selection: { kind: 'templates' as const },
 				mobileNavOpen: false,
 				wideView: false
 			};

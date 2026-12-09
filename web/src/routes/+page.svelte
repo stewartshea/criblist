@@ -3,8 +3,10 @@
 	// Wunderlist checklist OR a Trello Kanban board via the header switcher.
 	import {
 		Archive,
+		LayoutTemplate,
 		MoreHorizontal,
 		Pencil,
+		RefreshCw,
 		Trash2,
 		Plus,
 		Lock,
@@ -22,6 +24,7 @@
 		smartTasks,
 		tasksForContainer
 	} from '$lib/stores/app';
+	import { templatesActions, templatesStore, templateById } from '$lib/stores/templates';
 	import ListView from '$lib/components/ListView.svelte';
 	import KanbanBoard from '$lib/components/KanbanBoard.svelte';
 	import SegmentedControl from '$lib/components/SegmentedControl.svelte';
@@ -29,10 +32,12 @@
 	import ContainerIcon from '$lib/components/ContainerIcon.svelte';
 	import TrashView from '$lib/components/TrashView.svelte';
 	import ActivityView from '$lib/components/ActivityView.svelte';
+	import TemplatesView from '$lib/components/TemplatesView.svelte';
+	import SaveTemplateModal from '$lib/components/SaveTemplateModal.svelte';
 	import { SMART_VIEW_ICONS, type IconComponent } from '$lib/icons';
 	import { containerTitle } from '$lib/format';
 	import { SORT_MODE_OPTIONS } from '$lib/sort';
-	import type { SmartView, SortMode, ViewMode, Visibility } from '$lib/types';
+	import type { SmartView, SortMode, TemplateRecord, ViewMode, Visibility } from '$lib/types';
 
 	const SMART_META: Record<SmartView, { title: string; icon: IconComponent; empty: string }> = {
 		my_day: { title: 'My Day', icon: SMART_VIEW_ICONS.my_day, empty: 'Tasks you add to My Day show up here.' },
@@ -46,6 +51,11 @@
 	$: smart = selection.kind === 'smart' ? selection.id : null;
 	$: container = selection.kind === 'container' ? containerById($appStore, selection.id, selection.containerKind) : null;
 	$: viewMode = $uiStore.viewMode;
+	// The custom template this container was saved from, once the catalog loads.
+	$: linkedTemplate =
+		container?.sourceTemplateId != null
+			? templateById($templatesStore, String(container.sourceTemplateId))
+			: null;
 	// Mobile always shows the list: a Kanban board needs a pointer and width to
 	// be usable, so a phone defaults to the Wunderlist checklist instead.
 	$: effectiveView = $isDesktop ? viewMode : 'list';
@@ -95,6 +105,13 @@
 	let editOpen = false;
 	let editTitle = '';
 	let editVisibility: Visibility = 'private';
+	let saveOpen = false;
+	let saveMode: 'save' | 'update' = 'save';
+	let saveTemplate: TemplateRecord | null = null;
+
+	// Lazily warm the template catalog so a linked container can resolve its
+	// template for the "Update … template" menu item (idempotent once loaded).
+	$: if (container?.sourceTemplateId != null) void templatesActions.load();
 
 	function setView(v: string) {
 		uiActions.setViewMode(v as ViewMode);
@@ -109,6 +126,20 @@
 		editVisibility = container.visibility;
 		menuOpen = false;
 		editOpen = true;
+	}
+	function openSaveTemplate() {
+		if (!container) return;
+		menuOpen = false;
+		saveMode = 'save';
+		saveTemplate = null;
+		saveOpen = true;
+	}
+	function openUpdateTemplate() {
+		if (!container || !linkedTemplate) return;
+		menuOpen = false;
+		saveMode = 'update';
+		saveTemplate = linkedTemplate;
+		saveOpen = true;
 	}
 	async function saveEdit() {
 		if (!container) return;
@@ -236,7 +267,17 @@
 					<!-- svelte-ignore a11y-click-events-have-key-events -->
 					<!-- svelte-ignore a11y-no-static-element-interactions -->
 					<div class="fixed inset-0 z-30" on:click={() => (menuOpen = false)} aria-hidden="true"></div>
-					<div class="absolute right-0 z-40 mt-1 w-44 overflow-hidden rounded-xl border border-line-soft bg-surface py-1 shadow-soft">
+					<div class="absolute right-0 z-40 mt-1 w-60 overflow-hidden rounded-xl border border-line-soft bg-surface py-1 shadow-soft">
+						<button type="button" class="flex w-full min-h-[44px] items-center gap-2 px-4 text-left text-sm text-ink hover:bg-surface2" on:click={openSaveTemplate}>
+							<LayoutTemplate size={15} strokeWidth={2.2} /> Save as template
+						</button>
+						{#if linkedTemplate}
+							<button type="button" class="flex w-full min-h-[44px] items-center gap-2 px-4 text-left text-sm text-ink hover:bg-surface2" on:click={openUpdateTemplate}>
+								<RefreshCw size={15} strokeWidth={2.2} />
+								<span class="min-w-0 flex-1 truncate">Update “{linkedTemplate.title}” template</span>
+							</button>
+						{/if}
+						<div class="my-1 border-t border-line-soft"></div>
 						<button type="button" class="flex w-full min-h-[44px] items-center gap-2 px-4 text-sm text-ink hover:bg-surface2" on:click={openEdit}>
 							<Pencil size={15} strokeWidth={2.2} /> Edit
 						</button>
@@ -277,6 +318,8 @@
 	<TrashView />
 {:else if selection.kind === 'activity'}
 	<ActivityView />
+{:else if selection.kind === 'templates'}
+	<TemplatesView />
 {:else}
 	<div class="rounded-2xl border border-dashed border-line-soft px-6 py-16 text-center">
 		<h1 class="font-display text-xl font-bold text-ink">Nothing selected</h1>
@@ -325,3 +368,11 @@
 		</div>
 	</form>
 </Modal>
+
+<SaveTemplateModal
+	open={saveOpen}
+	container={container}
+	mode={saveMode}
+	template={saveTemplate}
+	onClose={() => (saveOpen = false)}
+/>

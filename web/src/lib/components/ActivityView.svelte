@@ -11,6 +11,7 @@
 		Database,
 		FolderKanban,
 		History,
+		LayoutTemplate,
 		ListChecks,
 		ListTree,
 		Loader2,
@@ -38,7 +39,8 @@
 		invitation: Mail,
 		household: Settings2,
 		family: Database,
-		column: ListChecks
+		column: ListChecks,
+		template: LayoutTemplate
 	};
 
 	const FILTERS: { value: '' | ActivityEntityType; label: string }[] = [
@@ -47,6 +49,7 @@
 		{ value: 'subtask', label: 'Steps' },
 		{ value: 'project', label: 'Projects' },
 		{ value: 'list', label: 'Lists' },
+		{ value: 'template', label: 'Templates' },
 		{ value: 'member', label: 'Members' },
 		{ value: 'household', label: 'Settings' }
 	];

@@ -7,6 +7,7 @@
 	import { restoreThemeEarly } from '$lib/theme';
 	import { authStore, authActions } from '$lib/stores/auth';
 	import { appStore, loadApp, resetApp, syncApp } from '$lib/stores/app';
+	import { resetTemplates } from '$lib/stores/templates';
 	import { uiStore, uiActions } from '$lib/stores/ui';
 	import { UNAUTHORIZED, outboxCount, refreshOutboxCount } from '$lib/api';
 	import { initialsOf } from '$lib/types';
@@ -42,6 +43,7 @@
 	function onUnauthorized() {
 		authActions.logout();
 		resetApp();
+		resetTemplates();
 		goto('/login');
 	}
 
@@ -81,6 +83,7 @@
 		showAccountMenu = false;
 		authActions.logout();
 		resetApp();
+		resetTemplates();
 		booted = false;
 		goto('/login');
 	}

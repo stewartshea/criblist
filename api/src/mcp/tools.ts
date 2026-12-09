@@ -23,6 +23,7 @@ import {
   withWrite,
 } from './tool-kit';
 import { callFamilyRoute } from './caller';
+import { templateBlueprintSchema } from '../templates';
 
 const VISIBILITY = z.enum(['private', 'family']);
 const PRIORITY = z.enum(['low', 'normal', 'high', 'urgent']);
@@ -914,6 +915,315 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
             updated.push(res.task);
           }
           return jsonResult({ tasks: updated, count: updated.length });
+        });
+      } catch (err) {
+        return toolError(err);
+      }
+    },
+  );
+
+  // ── Templates ──────────────────────────────────────────────────────────────
+
+  server.registerTool(
+    'list_templates',
+    {
+      title: 'List templates',
+      description:
+        'List the built-in template gallery plus the caller’s visible custom templates. Filter by category and/or kind (list/project).',
+      inputSchema: {
+        category: z.string().optional().describe('Only templates in this category'),
+        kind: KIND.optional().describe('Only list or project templates'),
+      },
+      annotations: READ,
+    },
+    async ({ category, kind }) => {
+      try {
+        const query = new URLSearchParams();
+        if (category) query.set('category', category);
+        if (kind) query.set('kind', kind);
+        const suffix = query.toString() ? `?${query}` : '';
+        const res = await callFamilyRoute<{ builtIn: unknown[]; custom: any[]; categories: string[] }>({
+          ...ctx,
+          path: `/api/v1/templates${suffix}`,
+          tool: 'list_templates',
+        });
+        // A family-only token never sees its owner's private custom templates.
+        const custom = ctx.allowPrivate
+          ? res.custom
+          : res.custom.filter((t) => t.visibility === 'family');
+        return jsonResult({
+          builtIn: res.builtIn,
+          custom,
+          categories: res.categories,
+          count: res.builtIn.length + custom.length,
+        });
+      } catch (err) {
+        return toolError(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    'get_template',
+    {
+      title: 'Get a template',
+      description:
+        'Full detail for one template — its metadata and complete blueprint of columns, tasks and subtasks. Accepts a built-in id (builtin:<slug>) or a numeric custom id.',
+      inputSchema: {
+        template_id: z.string().min(1).describe('Built-in id (builtin:<slug>) or numeric custom template id'),
+      },
+      annotations: READ,
+    },
+    async ({ template_id }) => {
+      try {
+        const res = await callFamilyRoute<{ template: any }>({
+          ...ctx,
+          path: `/api/v1/templates/${encodeURIComponent(template_id)}`,
+          tool: 'get_template',
+        });
+        if (!ctx.allowPrivate && !res.template.isBuiltIn && res.template.visibility === 'private') {
+          throw new McpScopeError(`Template ${template_id} was not found.`);
+        }
+        return jsonResult({ template: res.template });
+      } catch (err) {
+        return toolError(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    'instantiate_template',
+    {
+      title: 'Create a list or project from a template',
+      description:
+        'Stamp out a live list or project from a built-in or custom template. Optionally name it, choose visibility, and pass an anchor date so relative due offsets become real due dates.',
+      inputSchema: {
+        template_id: z.string().min(1).describe('Built-in id (builtin:<slug>) or numeric custom template id'),
+        title: z.string().min(1).optional().describe('Name for the new list/project (defaults to the template title)'),
+        visibility: VISIBILITY.optional().describe('private | family (defaults to the template’s visibility)'),
+        anchor_date: z.string().optional().describe('YYYY-MM-DD start date used to resolve dueOffsetDays'),
+      },
+      annotations: WRITE,
+    },
+    async ({ template_id, title, visibility, anchor_date }) => {
+      try {
+        return await withWrite(ctx, async () => {
+          if (!ctx.allowPrivate) {
+            const peek = await callFamilyRoute<{ template: any }>({
+              ...ctx,
+              path: `/api/v1/templates/${encodeURIComponent(template_id)}`,
+              tool: 'instantiate_template',
+            });
+            if (!peek.template.isBuiltIn && peek.template.visibility === 'private') {
+              throw new McpScopeError(`Template ${template_id} was not found.`);
+            }
+            if (visibility === 'private') {
+              throw new McpScopeError('This MCP token cannot create private items.');
+            }
+          }
+          const body: Record<string, unknown> = { anchorDate: anchor_date ?? null };
+          if (title !== undefined) body.title = title;
+          if (visibility !== undefined) body.visibility = visibility;
+          const result = await callFamilyRoute({
+            ...ctx,
+            path: `/api/v1/templates/${encodeURIComponent(template_id)}/instantiate`,
+            method: 'POST',
+            body,
+            tool: 'instantiate_template',
+          });
+          return jsonResult(result);
+        });
+      } catch (err) {
+        return toolError(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    'save_container_as_template',
+    {
+      title: 'Save a list or project as a template',
+      description:
+        'Snapshot a visible list or project into a new editable custom template — columns, tasks, subtasks, notes, labels and priorities, with all completion state stripped.',
+      inputSchema: {
+        container_kind: KIND.describe('list or project'),
+        container_id: z.number().int().positive().describe('The container to snapshot'),
+        title: z.string().min(1).optional().describe('Template name (defaults to the container title)'),
+        description: z.string().nullish().describe('Template description'),
+        category: z.string().nullish().describe('Template category'),
+        visibility: VISIBILITY.optional().describe('private | family (defaults to the container’s visibility)'),
+        include_completed: z.boolean().optional().describe('Include completed tasks (default true)'),
+        link_container: z.boolean().optional().describe('Link the container back to the new template (default true)'),
+      },
+      annotations: WRITE,
+    },
+    async (args) => {
+      try {
+        return await withWrite(ctx, async () => {
+          if (!ctx.allowPrivate && args.visibility === 'private') {
+            throw new McpScopeError('This MCP token cannot create private templates.');
+          }
+          const res = await callFamilyRoute<{ template: any }>({
+            ...ctx,
+            path: '/api/v1/templates/from-container',
+            method: 'POST',
+            body: {
+              containerKind: args.container_kind,
+              containerId: args.container_id,
+              title: args.title,
+              description: args.description ?? null,
+              category: args.category ?? null,
+              visibility: args.visibility,
+              includeCompleted: args.include_completed,
+              linkContainer: args.link_container,
+            },
+            tool: 'save_container_as_template',
+          });
+          return jsonResult({ template: res.template });
+        });
+      } catch (err) {
+        return toolError(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    'create_template',
+    {
+      title: 'Create a template',
+      description:
+        'Create a custom template from scratch, or fork a built-in (source_builtin_id) or another visible custom template (source_template_id). Explicit fields override the seed.',
+      inputSchema: {
+        kind: KIND.optional().describe('list or project (default list)'),
+        title: z.string().min(1).optional().describe('Template name'),
+        description: z.string().nullish().describe('Template description'),
+        category: z.string().nullish().describe('Template category'),
+        icon: z.string().nullish().describe('Icon slug from the curated set'),
+        color: z.string().nullish().describe('Semantic color token (primary/accent/ok/danger/ink) or null'),
+        visibility: VISIBILITY.optional().describe('private | family (default family)'),
+        default_view: VIEW.optional().describe('list | board'),
+        sort_mode: SORT_MODE.optional().describe('manual | label | due | priority | alpha'),
+        source_builtin_id: z.string().optional().describe('Fork this built-in gallery template'),
+        source_template_id: z.number().int().positive().optional().describe('Clone this visible custom template'),
+        blueprint: templateBlueprintSchema.optional().describe('The template’s columns and tasks'),
+      },
+      annotations: WRITE,
+    },
+    async (args) => {
+      try {
+        return await withWrite(ctx, async () => {
+          if (!ctx.allowPrivate && args.visibility === 'private') {
+            throw new McpScopeError('This MCP token cannot create private templates.');
+          }
+          const body: Record<string, unknown> = {};
+          if (args.kind !== undefined) body.kind = args.kind;
+          if (args.title !== undefined) body.title = args.title;
+          if (args.description !== undefined) body.description = args.description;
+          if (args.category !== undefined) body.category = args.category;
+          if (args.icon !== undefined) body.icon = args.icon;
+          if (args.color !== undefined) body.color = args.color;
+          if (args.visibility !== undefined) body.visibility = args.visibility;
+          if (args.default_view !== undefined) body.defaultView = args.default_view;
+          if (args.sort_mode !== undefined) body.sortMode = args.sort_mode;
+          if (args.source_builtin_id !== undefined) body.sourceBuiltinId = args.source_builtin_id;
+          if (args.source_template_id !== undefined) body.sourceTemplateId = args.source_template_id;
+          if (args.blueprint !== undefined) body.blueprint = args.blueprint;
+          const res = await callFamilyRoute<{ template: any }>({
+            ...ctx,
+            path: '/api/v1/templates',
+            method: 'POST',
+            body,
+            tool: 'create_template',
+          });
+          return jsonResult({ template: res.template });
+        });
+      } catch (err) {
+        return toolError(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    'update_template',
+    {
+      title: 'Update a template',
+      description:
+        'Update a custom template’s metadata and/or blueprint, or refresh it from a container with sync_from_container (set dry_run to preview the diff without writing). Built-ins are read-only.',
+      inputSchema: {
+        template_id: z.string().min(1).describe('Numeric custom template id'),
+        title: z.string().min(1).optional(),
+        description: z.string().nullish(),
+        category: z.string().nullish(),
+        icon: z.string().nullish(),
+        color: z.string().nullish(),
+        visibility: VISIBILITY.optional().describe('private | family (owner only)'),
+        default_view: VIEW.optional(),
+        sort_mode: SORT_MODE.optional(),
+        blueprint: templateBlueprintSchema.optional().describe('Replace the template’s columns and tasks'),
+        sync_from_container: z
+          .object({
+            container_kind: KIND,
+            container_id: z.number().int().positive(),
+            include_completed: z.boolean().optional(),
+            dry_run: z.boolean().optional(),
+          })
+          .optional()
+          .describe('Refresh the blueprint from a visible container instead of editing fields'),
+      },
+      annotations: UPDATE,
+    },
+    async (args) => {
+      try {
+        return await withWrite(ctx, async () => {
+          if (!ctx.allowPrivate) {
+            const peek = await callFamilyRoute<{ template: any }>({
+              ...ctx,
+              path: `/api/v1/templates/${encodeURIComponent(args.template_id)}`,
+              tool: 'update_template',
+            });
+            if (!peek.template.isBuiltIn && peek.template.visibility === 'private') {
+              throw new McpScopeError(`Template ${args.template_id} was not found.`);
+            }
+            if (args.visibility === 'private') {
+              throw new McpScopeError('This MCP token cannot move items into private visibility.');
+            }
+          }
+
+          if (args.sync_from_container) {
+            const sync = args.sync_from_container;
+            const result = await callFamilyRoute({
+              ...ctx,
+              path: `/api/v1/templates/${encodeURIComponent(args.template_id)}/sync-from-container`,
+              method: 'POST',
+              body: {
+                containerKind: sync.container_kind,
+                containerId: sync.container_id,
+                includeCompleted: sync.include_completed,
+                dryRun: sync.dry_run,
+              },
+              tool: 'update_template',
+            });
+            return jsonResult(result);
+          }
+
+          const body: Record<string, unknown> = {};
+          if (args.title !== undefined) body.title = args.title;
+          if (args.description !== undefined) body.description = args.description;
+          if (args.category !== undefined) body.category = args.category;
+          if (args.icon !== undefined) body.icon = args.icon;
+          if (args.color !== undefined) body.color = args.color;
+          if (args.visibility !== undefined) body.visibility = args.visibility;
+          if (args.default_view !== undefined) body.defaultView = args.default_view;
+          if (args.sort_mode !== undefined) body.sortMode = args.sort_mode;
+          if (args.blueprint !== undefined) body.blueprint = args.blueprint;
+          const res = await callFamilyRoute<{ template: any }>({
+            ...ctx,
+            path: `/api/v1/templates/${encodeURIComponent(args.template_id)}`,
+            method: 'PATCH',
+            body,
+            tool: 'update_template',
+          });
+          return jsonResult({ template: res.template });
         });
       } catch (err) {
         return toolError(err);

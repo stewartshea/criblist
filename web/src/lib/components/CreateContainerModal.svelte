@@ -1,7 +1,8 @@
 <script lang="ts">
 	// Create a List (Wunderlist default) or a Project (Trello board default), in
 	// the private or family space, with an icon, a colour, and starter columns.
-	import { Plus, X, ListChecks, KanbanSquare, Lock, Users } from 'lucide-svelte';
+	import { Plus, X, ListChecks, KanbanSquare, Lock, Users, LayoutTemplate } from 'lucide-svelte';
+	import { goto } from '$app/navigation';
 	import { uiStore, uiActions } from '$lib/stores/ui';
 	import { containerActions } from '$lib/stores/app';
 	import { CONTAINER_ICON_OPTIONS } from '$lib/icons';
@@ -79,6 +80,12 @@
 		columns = columns.filter((_, idx) => idx !== i);
 	}
 
+	function startFromTemplate() {
+		uiActions.closeCreate();
+		uiActions.selectTemplates();
+		if (typeof window !== 'undefined' && window.location.pathname !== '/') goto('/');
+	}
+
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
 		if (!title.trim() || creating) return;
@@ -124,6 +131,13 @@
 					? 'A Kanban board, opens on the board view.'
 					: 'A Wunderlist checklist, opens on the list view.'}
 			</p>
+			<button
+				type="button"
+				class="mt-2 inline-flex items-center gap-1.5 rounded-lg px-1 py-1 text-xs font-semibold text-ink-soft hover:text-ink"
+				on:click={startFromTemplate}
+			>
+				<LayoutTemplate size={13} strokeWidth={2.4} /> Or start from a template →
+			</button>
 		</div>
 
 		<div>
