@@ -33,7 +33,7 @@ export const GET: APIRoute = async () => {
 
 	const header = `# CribList — full documentation
 
-> A free, open source, self-hosted app for household lists and projects: Wunderlist-style speed for everyday lists, Trello-style Kanban boards for projects, private or family visibility, an offline outbox, and an embedded MCP server for AI agents.
+> Simple daily lists and visual project boards for home and family — private when you want it, shared when you need it. Free on My CribList (hosted in Canada) or self-hosted, with offline sync and an embedded MCP server for AI agents.
 >
 > This file concatenates the CribList documentation. Source: https://github.com/stewartshea/criblist — License: Apache-2.0.`;
 

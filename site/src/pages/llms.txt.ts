@@ -12,7 +12,7 @@ const url = (route: string) => `${site}${base}/${route.replace(/^\//, '')}`;
 
 const BODY = `# CribList
 
-> CribList is a free, open source, self-hosted app for household lists and projects. It gives you Wunderlist-style speed for everyday lists and Trello-style Kanban boards for projects that grow up, on the same data, switched with one compact [ List | Board ] toggle. Every project, list, and task is private (only you) or family (everyone in the household), enforced in the API rather than merely hidden in the UI. It has no telemetry and runs no model; it can connect to an AI agent you run over MCP. It is the sibling app to CribTracker, the family and home care log, and is built to run beside it.
+> CribList is a free, open source app for home and family lists and project boards (inspired by Wunderlist and Trello). Use simple checklists for everyday errands and visual drag-and-drop boards when a project grows up, on the same data. Every project, list, and task is private (only you) or family (everyone in the household), enforced in the API rather than merely hidden in the UI. It has no telemetry and runs no model; it can connect to an AI agent you run over MCP. Use My CribList (hosted in Canada) or self-host it beside CribTracker.
 
 - License: Apache-2.0. Free forever; there is no paid tier, and no feature is withheld from either the self-hosted or the hosted build.
 - Data: one SQLCipher-encrypted SQLite file per family; the file is the tenant boundary, and visibility (private/family) is a second boundary enforced on every query.

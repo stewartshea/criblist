@@ -34,7 +34,7 @@ const STRUCTURED_DATA = JSON.stringify({
 	applicationCategory: 'ProductivityApplication',
 	operatingSystem: 'Docker, Linux, macOS',
 	description:
-		'Inspired by Wunderlist and Trello: free, open source lists and Kanban boards for home and family, private when you want it and shared when you need it. Use My CribList, hosted in Canada, or run it yourself.',
+		'Simple daily lists and visual project boards for home and family — private when you want it, shared when you need it. Use My CribList, hosted in Canada, or run it yourself.',
 	url: 'https://www.criblist.ca',
 	license: 'https://www.apache.org/licenses/LICENSE-2.0',
 	isAccessibleForFree: true,
@@ -54,7 +54,7 @@ export default defineConfig({
 		starlight({
 			title: 'CribList',
 			description:
-				'Inspired by Wunderlist and Trello: free lists and Kanban boards for home and family, private when you want it and shared when you need it. Use My CribList, hosted in Canada, or run it yourself.',
+				'Simple daily lists and visual project boards for home and family — private when you want it, shared when you need it. Free on My CribList (hosted in Canada) or run it yourself.',
 			logo: {
 				light: './src/assets/crest.svg',
 				dark: './src/assets/crest-dark.svg',
@@ -92,11 +92,6 @@ export default defineConfig({
 			},
 			sidebar: [
 				{
-					label: 'CribTracker (sibling app)',
-					link: SIBLING_SITE_URL,
-					attrs: { target: '_blank', rel: 'noopener' },
-				},
-				{
 					label: 'Start here',
 					items: [
 						{ label: 'Overview', slug: 'index' },
@@ -132,6 +127,16 @@ export default defineConfig({
 					items: [
 						{ label: 'Roadmap', slug: 'project/roadmap' },
 						{ label: 'Contributing', slug: 'project/contributing' },
+					],
+				},
+				{
+					label: 'Related apps',
+					items: [
+						{
+							label: 'CribTracker (Family & home care)',
+							link: SIBLING_SITE_URL,
+							attrs: { target: '_blank', rel: 'noopener' },
+						},
 					],
 				},
 			],

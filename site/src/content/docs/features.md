@@ -19,18 +19,18 @@ through day-to-day use.
 
 ## The feel is the point
 
-**Wunderlist** speed for everyday lists — a quick-add box, one satisfying tap to
-check something off, a star that means something, and done items out of your
-way. **Trello** structure when a project grows up — columns you drag cards
-across, labels, due dates, checklists, and assignees. Same data, two ways to see
-it, switched with one compact `[ List | Board ]` toggle.
+Fast, low-friction checklists for everyday errands — a quick-add box, one
+satisfying tap to check something off, a star that means something, and done
+items out of your way — paired with visual drag-and-drop boards when a project
+needs stages, labels, due dates, checklists, and assignees. Same data, two ways
+to see it, switched on desktop with one compact `[ List | Board ]` toggle.
 
 ## Two views, one list
 
-Every list and project can be viewed two ways, and the toggle is a compact
-segmented control — never a wrapped row of pills.
+Every list and project can be viewed as a simple checklist on any device, or
+switched to a full-width Kanban board on desktop.
 
-### List view — "Wunderlist mode"
+### List view
 
 The fast path, and the default on mobile:
 
@@ -45,17 +45,17 @@ The fast path, and the default on mobile:
 - A **collapsible "Completed" drawer** at the bottom — collapsed by default,
   expanding to show done items with an inline "clear completed".
 
-### Board view — "Trello Kanban mode"
+### Board view
 
-The planning path:
+The planning path on desktop browsers:
 
-- **Desktop**: horizontal-scrolling columns, each a fixed width, with
-  **draggable cards** between them; a **column quick-add** at the foot of each;
-  **label color bars** drawn from theme tokens; **due badges**; a **checklist
-  progress bar**; and **assignee avatar pills**.
-- **Mobile**: never a squished desktop board. The columns become a
-  single-column switcher or a full-width, snap-scrolling track — whichever fits
-  the screen.
+- **Horizontal-scrolling columns** with **draggable cards** between them, plus
+  an **expand-width toggle** so wide boards can use the full browser window.
+- A **column quick-add** at the foot of each lane, **label color bars** drawn
+  from theme tokens, **due badges**, **checklist progress bars**, and
+  **assignee avatar pills**.
+- On **mobile**, projects automatically show as clean column-grouped lists so
+  phones never fight horizontal dragging.
 
 Tapping a card or a row opens the same task drawer, whether you are in List or
 Board view.
