@@ -34,8 +34,8 @@ const STRUCTURED_DATA = JSON.stringify({
 	applicationCategory: 'ProductivityApplication',
 	operatingSystem: 'Docker, Linux, macOS',
 	description:
-		'Free, open source, self-hosted lists and Kanban boards for home and family: Wunderlist-style speed for daily lists, Trello-style boards when a project grows up, private when you want it and shared when you need it.',
-	url: 'https://stewartshea.github.io/criblist',
+		'Free, open source lists and Kanban boards for home and family: Wunderlist-style speed for daily lists, Trello-style boards when a project grows up, private when you want it and shared when you need it. Self-host it, or use My CribList, hosted in Canada.',
+	url: 'https://www.criblist.ca',
 	license: 'https://www.apache.org/licenses/LICENSE-2.0',
 	isAccessibleForFree: true,
 	offers: { '@type': 'Offer', price: '0', priceCurrency: 'CAD' },
@@ -54,7 +54,7 @@ export default defineConfig({
 		starlight({
 			title: 'CribList',
 			description:
-				'Free, open source, self-hosted lists and Kanban boards for home and family: Wunderlist speed for daily lists, Trello boards when a project grows up, private when you want it and shared when you need it.',
+				'Free, open source lists and Kanban boards for home and family: Wunderlist speed for daily lists, Trello boards when a project grows up, private when you want it and shared when you need it. Self-host it, or use My CribList — hosted in Canada, free.',
 			logo: {
 				light: './src/assets/crest.svg',
 				dark: './src/assets/crest-dark.svg',
@@ -102,6 +102,7 @@ export default defineConfig({
 						{ label: 'Overview', slug: 'index' },
 						{ label: 'Features', slug: 'features' },
 						{ label: 'Self-hosting', slug: 'self-host' },
+						{ label: 'My CribList (hosted)', slug: 'my-criblist' },
 						{ label: 'Privacy policy', slug: 'privacy' },
 						{ label: 'Installation', slug: 'getting-started/installation' },
 						{ label: 'First run', slug: 'getting-started/first-run' },

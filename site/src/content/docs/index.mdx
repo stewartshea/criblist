@@ -7,16 +7,16 @@ hero:
 ---
 
 import mascot from '../../assets/mascot.svg';
-import { withBase } from '../../site.config';
+import { HOSTED_URL, withBase } from '../../site.config';
 
 <div class="ct-hero-mascot not-content">
 	<img src={mascot.src} alt="CribList — a shades-wearing character holding up a gold VIP check board" width="260" height="161" />
 </div>
 
 <p class="ct-webapp" role="note">
-	<span class="ct-webapp__badge">Self-hosted</span>
-	Free, open source, and yours to run. No account, no telemetry — your lists
-	live on your own hardware.
+	<span class="ct-webapp__badge">Open source</span>
+	Self-host it, or use <strong>My CribList</strong> — hosted in Canada. Free
+	either way, no telemetry, no account needed to run it yourself.
 </p>
 
 ## One app, two ways to work
@@ -83,21 +83,29 @@ Same software, same features. Pick whichever fits your household.
 		<p>
 			<strong>Free, on your own hardware.</strong> Five minutes with Docker
 			and your lists never leave the house. No account, no uploads, no one
-			else involved. This is the whole product — there are no paid tiers.
+			else involved.
 		</p>
 		<p><a href={withBase('self-host/')}>How self-hosting works →</a></p>
 	</div>
 	<div class="ct-option">
-		<h3>Run it beside CribTracker</h3>
+		<h3>My CribList <span class="ct-option-tag">hosted in Canada</span></h3>
 		<p>
-			CribList is the sibling app to <strong>CribTracker</strong>, the care
-			log. They share a design language and an encryption model and are built
-			to run on one host without a port collision — CribList on
-			<strong>3010/3011</strong>, CribTracker on <strong>3000/3001</strong>.
+			<strong>Free, for anyone who just wants to use it.</strong> Sign up with
+			an email and a password and start your first list tonight. Your data
+			stays in Canada, and the only emails you get are about your account or
+			the rules your household sets.
 		</p>
-		<p><a href="https://github.com/stewartshea/cribtracker" rel="noopener">CribTracker on GitHub →</a></p>
+		<p><a href={withBase('my-criblist/')}>About My CribList →</a> · <a href={HOSTED_URL} rel="noopener">my.criblist.ca →</a> · <a href={withBase('privacy/')}>Privacy policy →</a></p>
 	</div>
 </div>
+
+<p class="ct-webapp" role="note">
+	<span class="ct-webapp__badge">Sibling app</span>
+	CribList runs beside <strong>CribTracker</strong>, the family &amp; home care
+	log — same design language, same encryption model, one host (CribList on
+	<strong>3010/3011</strong>, CribTracker on <strong>3000/3001</strong>).
+	<a href="https://github.com/stewartshea/cribtracker" rel="noopener">CribTracker on GitHub →</a>
+</p>
 
 ## What's new
 

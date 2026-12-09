@@ -28,6 +28,13 @@ export const SIBLING_REPO_URL = `https://github.com/${SIBLING_REPO}`;
 export const SIBLING_SITE_URL = 'https://www.cribtracker.ca';
 
 /**
+ * The hosted option, for people who would rather not run Docker. It is the
+ * same Apache-2.0 codebase as a self-hosted install — no feature is withheld
+ * from either side — run for you in Canada, and it is free to use.
+ */
+export const HOSTED_URL = 'https://my.criblist.ca';
+
+/**
  * The path the site is served under — `/criblist` for the GitHub Pages project
  * site, `/` for a user site or custom domain. Owned here so `astro.config.mjs`
  * and page content resolve the prefix from one place.
@@ -82,6 +89,7 @@ export const SITE = {
 	imagesUrl: IMAGES_URL,
 	siblingRepoUrl: SIBLING_REPO_URL,
 	siblingSiteUrl: SIBLING_SITE_URL,
+	hostedUrl: HOSTED_URL,
 	funding,
 	isLive,
 } as const;
