@@ -2,7 +2,7 @@
 	// The workspace switcher: five smart views, then the private space, then the
 	// family space. Rendered two ways — a static desktop column and (inside the
 	// layout) the sliding mobile drawer — from this one body.
-	import { Plus, Lock, Users, Settings as SettingsIcon } from 'lucide-svelte';
+	import { Plus, Lock, Users, Trash2, Settings as SettingsIcon } from 'lucide-svelte';
 	import { SMART_VIEW_ICONS, type IconComponent } from '$lib/icons';
 	import ContainerIcon from './ContainerIcon.svelte';
 	import { appStore, privateContainers, familyContainers, smartCounts } from '$lib/stores/app';
@@ -39,6 +39,9 @@
 	function isSmartActive(id: SmartView): boolean {
 		return $uiStore.selection.kind === 'smart' && $uiStore.selection.id === id;
 	}
+	function isTrashActive(): boolean {
+		return $uiStore.selection.kind === 'trash';
+	}
 	function isContainerActive(c: Container): boolean {
 		return (
 			$uiStore.selection.kind === 'container' &&
@@ -48,6 +51,11 @@
 	}
 	function selectSmart(id: SmartView) {
 		uiActions.selectSmart(id);
+		onGoWorkspace();
+		onNavigate();
+	}
+	function selectTrash() {
+		uiActions.selectTrash();
 		onGoWorkspace();
 		onNavigate();
 	}
@@ -161,6 +169,27 @@
 	{/each}
 
 	<div class="mt-auto pt-4">
+		<button
+			type="button"
+			class="{itemBase} w-full px-2.5 {$appStore.family?.trashCount
+				? 'text-ink hover:bg-surface2'
+				: 'text-ink-soft hover:text-ink hover:bg-surface2'}"
+			aria-current={isTrashActive() ? 'page' : undefined}
+			title={collapsed ? 'Recently deleted' : undefined}
+			on:click={selectTrash}
+		>
+			<Trash2 size={16} strokeWidth={2.2} class="shrink-0" />
+			{#if !collapsed}
+				<span class="flex-1 truncate text-left">Recently deleted</span>
+				{#if ($appStore.family?.trashCount ?? 0) > 0}
+					<span class="shrink-0 rounded-full bg-surface2 px-1.5 text-[11px] font-bold text-ink-soft">
+						{$appStore.family?.trashCount}
+					</span>
+				{/if}
+			{:else if ($appStore.family?.trashCount ?? 0) > 0}
+				<span class="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-accent"></span>
+			{/if}
+		</button>
 		<a
 			href="/settings"
 			class="{itemBase} w-full px-2.5 text-ink-soft hover:text-ink hover:bg-surface2"

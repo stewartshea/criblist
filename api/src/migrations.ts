@@ -297,4 +297,37 @@ export const FAMILY_MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_subtasks_task ON subtasks(task_id);
     `,
   },
+  {
+    // Soft delete (the trash) and its retention window.
+    //
+    // A delete sets `deleted_at` instead of removing the row, so a mis-tapped
+    // project or list can be restored for a few days. The household setting is
+    // the number of days before purging, defaulting to a week. Guarded with
+    // `run` because SQLite has no ADD COLUMN IF NOT EXISTS and a database
+    // provisioned at v1 already has the original columns.
+    version: 2,
+    name: 'family-trash-retention',
+    run: (raw) => {
+      const projectColumns = raw.pragma('table_info(projects)') as Array<{ name: string }>;
+      if (!projectColumns.some((c) => c.name === 'deleted_at')) {
+        raw.exec('ALTER TABLE projects ADD COLUMN deleted_at TEXT');
+      }
+      if (!projectColumns.some((c) => c.name === 'deleted_by_user_id')) {
+        raw.exec('ALTER TABLE projects ADD COLUMN deleted_by_user_id TEXT');
+      }
+      const listColumns = raw.pragma('table_info(lists)') as Array<{ name: string }>;
+      if (!listColumns.some((c) => c.name === 'deleted_at')) {
+        raw.exec('ALTER TABLE lists ADD COLUMN deleted_at TEXT');
+      }
+      if (!listColumns.some((c) => c.name === 'deleted_by_user_id')) {
+        raw.exec('ALTER TABLE lists ADD COLUMN deleted_by_user_id TEXT');
+      }
+      const householdColumns = raw.pragma('table_info(households)') as Array<{ name: string }>;
+      if (!householdColumns.some((c) => c.name === 'trash_retention_days')) {
+        raw.exec('ALTER TABLE households ADD COLUMN trash_retention_days INTEGER NOT NULL DEFAULT 7');
+      }
+      raw.exec('CREATE INDEX IF NOT EXISTS idx_projects_deleted_at ON projects(deleted_at)');
+      raw.exec('CREATE INDEX IF NOT EXISTS idx_lists_deleted_at ON lists(deleted_at)');
+    },
+  },
 ];
