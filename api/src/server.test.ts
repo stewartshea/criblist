@@ -507,6 +507,145 @@ describe('Criblist workspace API', () => {
     const trash = await req('GET', '/api/v1/trash', { token: A.token });
     expect(trash.body.items.find((i: any) => i.kind === 'project' && i.id === projectId)).toBeUndefined();
   });
+
+  // ── Activity stream: audit trail of workspace changes ─────────────────────
+
+  it('records workspace changes in the activity stream, newest first', async () => {
+    const list = await req('POST', '/api/v1/lists', {
+      token: A.token,
+      body: { title: 'Audit list', visibility: 'family' },
+    });
+    const listId = list.body.list.id;
+    const task = await req('POST', '/api/v1/tasks', {
+      token: A.token,
+      body: { title: 'Audit task', listId },
+    });
+    const taskId = task.body.task.id;
+    await req('PATCH', `/api/v1/tasks/${taskId}`, { token: A.token, body: { completed: true } });
+
+    const page = await req('GET', '/api/v1/activity?limit=50', { token: A.token });
+    expect(page.status).toBe(200);
+    const ids = page.body.events.map((e: any) => e.id);
+    expect(ids).toEqual([...ids].sort((a: number, b: number) => b - a));
+
+    const created = page.body.events.find(
+      (e: any) => e.action === 'task.created' && e.metadata?.title === 'Audit task',
+    );
+    expect(created).toBeTruthy();
+    expect(created.actorName).toBe('Olivia Owner');
+    expect(created.summary).toContain('Audit task');
+    expect(created.entityType).toBe('task');
+
+    const completed = page.body.events.find(
+      (e: any) => e.action === 'task.completed' && e.metadata?.title === 'Audit task',
+    );
+    expect(completed).toBeTruthy();
+  });
+
+  it('keeps a private item’s activity out of a family member’s stream', async () => {
+    const list = await req('POST', '/api/v1/lists', {
+      token: A.token,
+      body: { title: 'Private audit list', visibility: 'private' },
+    });
+    const listId = list.body.list.id;
+    await req('POST', '/api/v1/tasks', {
+      token: A.token,
+      body: { title: 'Secret audit task', listId },
+    });
+
+    const owner = await req('GET', '/api/v1/activity?limit=200', { token: A.token });
+    expect(owner.body.events.find((e: any) => e.metadata?.title === 'Secret audit task')).toBeTruthy();
+
+    const member = await req('GET', '/api/v1/activity?limit=200', { token: B.token });
+    expect(member.body.events.find((e: any) => e.metadata?.title === 'Secret audit task')).toBeUndefined();
+    // The member still sees the family-visible changes.
+    expect(member.body.events.length).toBeGreaterThan(0);
+  });
+
+  it('retags earlier activity when an item is made private', async () => {
+    const list = await req('POST', '/api/v1/lists', {
+      token: A.token,
+      body: { title: 'Flip list', visibility: 'family' },
+    });
+    const listId = list.body.list.id;
+    const task = await req('POST', '/api/v1/tasks', {
+      token: A.token,
+      body: { title: 'Flip task', listId },
+    });
+    const taskId = task.body.task.id;
+
+    let member = await req('GET', '/api/v1/activity?limit=200', { token: B.token });
+    expect(member.body.events.find((e: any) => e.metadata?.title === 'Flip task')).toBeTruthy();
+
+    await req('PATCH', `/api/v1/tasks/${taskId}`, {
+      token: A.token,
+      body: { visibility: 'private' },
+    });
+
+    member = await req('GET', '/api/v1/activity?limit=200', { token: B.token });
+    expect(member.body.events.find((e: any) => e.metadata?.title === 'Flip task')).toBeUndefined();
+
+    const owner = await req('GET', '/api/v1/activity?limit=200', { token: A.token });
+    expect(owner.body.events.find((e: any) => e.metadata?.title === 'Flip task')).toBeTruthy();
+  });
+
+  it('filters the activity stream by entity type and actor, and pages with a cursor', async () => {
+    const tasksOnly = await req('GET', '/api/v1/activity?entityType=task&limit=200', { token: A.token });
+    expect(tasksOnly.body.events.length).toBeGreaterThan(0);
+    expect(tasksOnly.body.events.every((e: any) => e.entityType === 'task')).toBe(true);
+
+    const byActor = await req(
+      'GET',
+      `/api/v1/activity?actor=${encodeURIComponent(A.userId)}&limit=200`,
+      { token: A.token },
+    );
+    expect(byActor.body.events.length).toBeGreaterThan(0);
+    expect(byActor.body.events.every((e: any) => e.actorUserId === A.userId)).toBe(true);
+
+    const first = await req('GET', '/api/v1/activity?limit=3', { token: A.token });
+    expect(first.body.events).toHaveLength(3);
+    expect(first.body.hasMore).toBe(true);
+    expect(typeof first.body.nextCursor).toBe('number');
+
+    const second = await req(
+      'GET',
+      `/api/v1/activity?limit=3&before=${first.body.nextCursor}`,
+      { token: A.token },
+    );
+    expect(second.body.events).toHaveLength(3);
+    const firstIds = first.body.events.map((e: any) => e.id);
+    const secondIds = second.body.events.map((e: any) => e.id);
+    expect(secondIds.some((id: number) => firstIds.includes(id))).toBe(false);
+  });
+
+  it('records deletes, restores, purges, and retention changes', async () => {
+    const list = await req('POST', '/api/v1/lists', {
+      token: A.token,
+      body: { title: 'Audit trash', visibility: 'family' },
+    });
+    const listId = list.body.list.id;
+    await req('DELETE', `/api/v1/lists/${listId}`, { token: A.token });
+    await req('POST', `/api/v1/trash/list/${listId}/restore`, { token: A.token });
+
+    const project = await req('POST', '/api/v1/projects', {
+      token: A.token,
+      body: { title: 'Audit purge', visibility: 'family' },
+    });
+    const projectId = project.body.project.id;
+    await req('DELETE', `/api/v1/projects/${projectId}`, { token: A.token });
+    await req('DELETE', `/api/v1/trash/project/${projectId}`, { token: A.token });
+
+    const page = await req('GET', '/api/v1/activity?limit=200', { token: A.token });
+    const actions = page.body.events.map((e: any) => e.action);
+    expect(actions).toContain('list.deleted');
+    expect(actions).toContain('list.restored');
+    expect(actions).toContain('project.purged');
+    expect(actions).toContain('household.trash_retention_changed');
+
+    const purged = page.body.events.find((e: any) => e.action === 'project.purged');
+    expect(purged.metadata.title).toBe('Audit purge');
+    expect(purged.summary).toContain('Audit purge');
+  });
 });
 
 // ── Platform admin promotion + the admin settings surface ──────────────────

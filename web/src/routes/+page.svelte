@@ -28,6 +28,7 @@
 	import Modal from '$lib/components/Modal.svelte';
 	import ContainerIcon from '$lib/components/ContainerIcon.svelte';
 	import TrashView from '$lib/components/TrashView.svelte';
+	import ActivityView from '$lib/components/ActivityView.svelte';
 	import { SMART_VIEW_ICONS, type IconComponent } from '$lib/icons';
 	import { containerTitle } from '$lib/format';
 	import type { SmartView, ViewMode, Visibility } from '$lib/types';
@@ -184,6 +185,8 @@
 	{/if}
 {:else if selection.kind === 'trash'}
 	<TrashView />
+{:else if selection.kind === 'activity'}
+	<ActivityView />
 {:else}
 	<div class="rounded-2xl border border-dashed border-line-soft px-6 py-16 text-center">
 		<h1 class="font-display text-xl font-bold text-ink">Nothing selected</h1>

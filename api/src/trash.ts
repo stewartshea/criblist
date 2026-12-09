@@ -12,6 +12,7 @@ import type { SqliteFacade } from './db-core';
 import { ensureRegistry, getFamilyClient } from './namespaces';
 import { log } from './logger';
 import { isoNow, listShape, projectShape } from './workspace-core';
+import { pruneActivity, recordActivity } from './activity';
 
 export const DEFAULT_TRASH_RETENTION_DAYS = 7;
 export const MIN_TRASH_RETENTION_DAYS = 1;
@@ -103,6 +104,9 @@ export async function purgeExpired(
       retentionDays,
     });
   }
+  // The activity stream has its own (longer) retention; sweeping it here keeps
+  // the same boot/interval/on-read schedule that already exists for the trash.
+  await pruneActivity(db);
   return { projects: projects.rowsAffected, lists: lists.rowsAffected, retentionDays };
 }
 
@@ -286,6 +290,16 @@ export async function softDeleteContainer(
     sql: `UPDATE ${table} SET deleted_at = ?, deleted_by_user_id = ?, updated_at = ? WHERE id = ?`,
     args: [deletedAt, userId, isoNow(), id],
   });
+  await recordActivity(db, {
+    actorUserId: userId,
+    action: `${kind}.deleted`,
+    entityType: kind,
+    entityId: id,
+    summary: `moved the ${kind} “${row.title}” to Recently deleted`,
+    visibility: row.visibility === 'private' ? 'private' : 'family',
+    ownerUserId: String(row.owner_user_id),
+    metadata: { title: row.title, kind },
+  });
   const retentionDays = await getTrashRetentionDays(db);
   return {
     item: kind === 'project' ? projectShape({ ...row, deleted_at: deletedAt }) : listShape({ ...row, deleted_at: deletedAt }),
@@ -324,6 +338,16 @@ export async function restoreContainer(
     sql: `UPDATE ${table} SET deleted_at = NULL, deleted_by_user_id = NULL, updated_at = ? WHERE id = ?`,
     args: [isoNow(), id],
   });
+  await recordActivity(db, {
+    actorUserId: userId,
+    action: `${kind}.restored`,
+    entityType: kind,
+    entityId: id,
+    summary: `restored the ${kind} “${row.title}” from Recently deleted`,
+    visibility: row.visibility === 'private' ? 'private' : 'family',
+    ownerUserId: String(row.owner_user_id),
+    metadata: { title: row.title, kind },
+  });
   const fresh = await db.execute({ sql: `SELECT * FROM ${table} WHERE id = ? LIMIT 1`, args: [id] });
   return {
     item: kind === 'project' ? projectShape(fresh.rows[0]) : listShape(fresh.rows[0]),
@@ -343,5 +367,15 @@ export async function purgeContainer(
   if (!row || !row.deleted_at) return false;
   if (row.visibility !== 'family' && row.owner_user_id !== userId) return false;
   await db.execute({ sql: `DELETE FROM ${table} WHERE id = ?`, args: [id] });
+  await recordActivity(db, {
+    actorUserId: userId,
+    action: `${kind}.purged`,
+    entityType: kind,
+    entityId: id,
+    summary: `permanently deleted the ${kind} “${row.title}”`,
+    visibility: row.visibility === 'private' ? 'private' : 'family',
+    ownerUserId: String(row.owner_user_id),
+    metadata: { title: row.title, kind },
+  });
   return true;
 }

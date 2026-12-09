@@ -2,7 +2,7 @@
 	// The workspace switcher: five smart views, then the private space, then the
 	// family space. Rendered two ways — a static desktop column and (inside the
 	// layout) the sliding mobile drawer — from this one body.
-	import { Plus, Lock, Users, Trash2, Settings as SettingsIcon } from 'lucide-svelte';
+	import { Plus, Lock, Users, Trash2, History, Settings as SettingsIcon } from 'lucide-svelte';
 	import { SMART_VIEW_ICONS, type IconComponent } from '$lib/icons';
 	import ContainerIcon from './ContainerIcon.svelte';
 	import { appStore, privateContainers, familyContainers, smartCounts } from '$lib/stores/app';
@@ -42,6 +42,9 @@
 	function isTrashActive(): boolean {
 		return $uiStore.selection.kind === 'trash';
 	}
+	function isActivityActive(): boolean {
+		return $uiStore.selection.kind === 'activity';
+	}
 	function isContainerActive(c: Container): boolean {
 		return (
 			$uiStore.selection.kind === 'container' &&
@@ -56,6 +59,11 @@
 	}
 	function selectTrash() {
 		uiActions.selectTrash();
+		onGoWorkspace();
+		onNavigate();
+	}
+	function selectActivity() {
+		uiActions.selectActivity();
 		onGoWorkspace();
 		onNavigate();
 	}
@@ -169,6 +177,18 @@
 	{/each}
 
 	<div class="mt-auto pt-4">
+		<button
+			type="button"
+			class="{itemBase} w-full px-2.5 {isActivityActive()
+				? 'bg-primary text-on-primary shadow-sm'
+				: 'text-ink-soft hover:text-ink hover:bg-surface2'}"
+			aria-current={isActivityActive() ? 'page' : undefined}
+			title={collapsed ? 'Activity' : undefined}
+			on:click={selectActivity}
+		>
+			<History size={16} strokeWidth={2.2} class="shrink-0" />
+			{#if !collapsed}<span class="flex-1 truncate text-left">Activity</span>{/if}
+		</button>
 		<button
 			type="button"
 			class="{itemBase} w-full px-2.5 {$appStore.family?.trashCount

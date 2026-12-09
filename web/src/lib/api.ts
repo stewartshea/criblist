@@ -13,6 +13,8 @@ import axios, { type AxiosInstance } from 'axios';
 import { browser } from '$app/environment';
 import { writable } from 'svelte/store';
 import type {
+	ActivityEntityType,
+	ActivityPage,
 	ArchivedItem,
 	Column,
 	Container,
@@ -294,6 +296,32 @@ export const trashAPI = {
 		api
 			.patch<{ retentionDays: number }>('/trash/settings', { retentionDays })
 			.then((r) => r.data.retentionDays)
+};
+
+// ---------------------------------------------------------------------------
+// Activity — the family's audit stream, newest first
+// ---------------------------------------------------------------------------
+
+export interface ActivityQuery {
+	limit?: number;
+	/** Keyset cursor: return events with an id strictly below this. */
+	before?: number | null;
+	entityType?: ActivityEntityType | null;
+	action?: string | null;
+	/** A `users.id`, to show one person's activity. */
+	actor?: string | null;
+}
+
+export const activityAPI = {
+	list: (query: ActivityQuery = {}) => {
+		const params: Record<string, string> = {};
+		if (query.limit) params.limit = String(query.limit);
+		if (query.before) params.before = String(query.before);
+		if (query.entityType) params.entityType = query.entityType;
+		if (query.action) params.action = query.action;
+		if (query.actor) params.actor = query.actor;
+		return api.get<ActivityPage>('/activity', { params }).then((r) => r.data);
+	}
 };
 
 // ---------------------------------------------------------------------------

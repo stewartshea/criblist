@@ -330,4 +330,35 @@ export const FAMILY_MIGRATIONS: Migration[] = [
       raw.exec('CREATE INDEX IF NOT EXISTS idx_lists_deleted_at ON lists(deleted_at)');
     },
   },
+  {
+    // The family activity stream: an append-only log of workspace changes.
+    //
+    // One row per significant action (actor, verb, target, a short sentence, and
+    // small metadata). `visibility`/`owner_user_id` snapshot the target's
+    // privacy at write time, so the same predicate as the rest of the API
+    // (`family OR mine`) filters the stream. Rows are never edited through the
+    // API — only the retention sweep deletes them — so an event outlives the
+    // item it describes and survives that item's purge.
+    version: 3,
+    name: 'family-activity-stream',
+    sql: `
+      CREATE TABLE IF NOT EXISTS activity_events (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        actor_user_id TEXT NOT NULL,
+        actor_name    TEXT NOT NULL,
+        action        TEXT NOT NULL,
+        entity_type   TEXT NOT NULL,
+        entity_id     TEXT,
+        summary       TEXT NOT NULL,
+        metadata_json TEXT NOT NULL DEFAULT '{}',
+        visibility    TEXT NOT NULL DEFAULT 'family',
+        owner_user_id TEXT NOT NULL,
+        created_at    TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_activity_events_id ON activity_events(id);
+      CREATE INDEX IF NOT EXISTS idx_activity_events_created ON activity_events(created_at);
+      CREATE INDEX IF NOT EXISTS idx_activity_events_visibility ON activity_events(visibility, owner_user_id);
+      CREATE INDEX IF NOT EXISTS idx_activity_events_entity ON activity_events(entity_type, entity_id);
+    `,
+  },
 ];
