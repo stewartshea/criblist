@@ -34,7 +34,7 @@ next to it and have the two feel like two rooms in one house.
   from one master key. See §3.
 - **The auth shape.** Email + password, JWT in an httpOnly/localStorage token,
   owner/admin/member family roles.
-- **The commit discipline.** DCO sign-off; one lockfile; pinned `rollup`.
+- **The commit discipline.** One lockfile; pinned `rollup`.
 
 ### 1.2 What is deliberately *not* shared
 
@@ -146,7 +146,7 @@ web/                       SvelteKit client
   tailwind.config.js       semantic token classes
   src/lib/components/      TaskSheet.svelte, BottomNav.svelte, views/…
 docs/                      this spec
-scripts/                   init-env.sh, setup-git-hooks.mjs
+scripts/                   init-env.sh, update-flux-images.mjs
 ```
 
 ---

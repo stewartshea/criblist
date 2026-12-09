@@ -78,17 +78,6 @@ Call out anything that touches these, so a reviewer knows to look hard:
 - [ ] Does this add or change a mutating route body? (It must be validated with
       `zod`, with `owner_user_id` derived server-side.)
 
-## Sign-off
-
-CribList uses the [Developer Certificate of Origin](https://developercertificate.org/).
-Every commit needs a `Signed-off-by:` trailer, and a git hook (armed by
-`npm install`) enforces it locally.
-
-- [ ] My commits are signed off — `git commit -s` (or `git rebase --signoff <base>`
-      to fix a branch at once).
-
-> Missing sign-off will block the merge; the DCO check is strict.
-
 ## Anything else?
 
 <!-- Screenshots for UI changes are very welcome — one light and one dark theme

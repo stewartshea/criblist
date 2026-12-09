@@ -131,16 +131,6 @@ The seeder is idempotent: a redeploy leaves an already-seeded database alone
 rather than duplicating records, and deleting the data directory is how you
 start over.
 
-### Commit sign-off
-
-Every commit message needs a `Signed-off-by:` trailer. `git commit --signoff`
-(or `-s`) adds it. A git hook enforces this locally, armed by `npm install`
-(the `prepare` script); it can also be armed by hand:
-
-```bash
-git config core.hooksPath .githooks
-```
-
 ### Tests
 
 ```bash
@@ -191,7 +181,7 @@ than a public issue.
 Contributions are welcome. Please read [`AGENTS.md`](AGENTS.md) first — it
 documents the design system, the two-list-view UX, the tenant boundary, the
 visibility rule, and the key-derivation rules the rest of the codebase depends
-on. Sign off your commits (`git commit --signoff`).
+on.
 
 ## License
 

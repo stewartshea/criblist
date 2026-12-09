@@ -128,15 +128,6 @@ segmented control and multi-select filter chips are the exceptions.
 4. Call out anything touching key derivation, the tenant boundary, visibility,
    or a schema migration explicitly, so a reviewer knows to look.
 
-Every commit needs a `Signed-off-by:` trailer (the
-[Developer Certificate of Origin](https://developercertificate.org/)).
-`git commit --signoff` adds it, and a git hook armed by `npm install` refuses a
-commit without one. To fix a branch that is already written:
-
-```bash
-git rebase --signoff <base-branch>
-```
-
 ## Releasing
 
 Releases are cut by hand from `main`, by someone with write access, by pushing
