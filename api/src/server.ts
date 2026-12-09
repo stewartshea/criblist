@@ -13,6 +13,7 @@ import { bootstrapAdmin } from './authz';
 import { seedSmtpFromEnv } from './mail';
 import { log } from './logger';
 import { onError, onNotFound, requestLogger } from './request-log';
+import { purgeAllFamilies } from './trash';
 
 import { authRoutes } from './routes/auth';
 import { familyRoutes } from './routes/families';
@@ -104,6 +105,11 @@ if (process.env.NODE_ENV !== 'test') {
       // Seed SMTP settings from the environment the first time (no-op once set).
       await seedSmtpFromEnv();
       await bootstrapAdmin();
+      // Purge anything whose retention window elapsed while the API was down,
+      // then check again every six hours. A household app is not high-traffic;
+      // a timer plus the purge on GET /trash is enough, with no scheduler.
+      await purgeAllFamilies();
+      setInterval(() => void purgeAllFamilies(), 6 * 60 * 60 * 1000).unref();
     } catch (error) {
       log.error('registry database could not be opened — exiting', {
         event: 'boot_failed',

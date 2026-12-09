@@ -167,6 +167,32 @@ jobs:
         run: |
           printf '### Preview environment\n\n%s\n' "$PREVIEW_URL" >> "$GITHUB_STEP_SUMMARY"
 
+  notify:
+    name: Notify Discord
+    needs: deploy
+    if: >-
+      always() &&
+      github.event.action != 'closed' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Post the result
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK }}
+          DISCORD_TITLE: ${{ needs.deploy.result == 'success' && 'Preview environment ready' || 'Preview deployment failed' }}
+          DISCORD_STATUS: ${{ needs.deploy.result == 'failure' && 'failure' || needs.deploy.result == 'cancelled' && 'cancelled' || 'success' }}
+          DISCORD_DESCRIPTION: ${{ needs.deploy.result == 'success' && 'A real deployment of this pull request, with its own database, is ready to test.' || 'The preview environment could not be deployed. Check the run for details.' }}
+          DISCORD_URL: ${{ needs.deploy.outputs.preview_url }}
+          DISCORD_FIELDS: |
+            [
+              {"name":"Deploy","value":"${{ needs.deploy.result }}","inline":true},
+              {"name":"Preview URL","value":"${{ needs.deploy.outputs.preview_url || 'not available' }}","inline":false}
+            ]
+        run: node scripts/notify-discord.mjs
+
   sweep:
     name: Sweep orphaned previews
     # The backstop for a teardown that did not run.

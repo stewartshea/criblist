@@ -275,3 +275,26 @@ jobs:
             echo
             echo "ovh-flux now pins the cluster's CribList images to this release. Flux reconciles within its interval; \`kubectl --context kubernetes-admin@prod-saz -n criblist get deployment\` will show the new tag once it lands."
           } >> "$GITHUB_STEP_SUMMARY"
+
+  notify:
+    name: Notify Discord
+    needs: [release, deploy]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Post the result
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK }}
+          DISCORD_TITLE: ${{ inputs.dry_run && 'Release dry run' || format('Release {0}', needs.release.outputs.tag || '') }}
+          DISCORD_STATUS: ${{ (needs.release.result == 'failure' || needs.deploy.result == 'failure') && 'failure' || (needs.release.result == 'cancelled' || needs.deploy.result == 'cancelled') && 'cancelled' || 'success' }}
+          DISCORD_DESCRIPTION: ${{ inputs.dry_run && 'Resolved the version and stopped before tagging.' || 'Tagged the release, published the images, and pinned the cluster to them.' }}
+          DISCORD_FIELDS: |
+            [
+              {"name":"Release","value":"${{ needs.release.result }}","inline":true},
+              {"name":"Deploy","value":"${{ needs.deploy.result }}","inline":true},
+              {"name":"Tag","value":"${{ needs.release.outputs.tag || 'none' }}","inline":true}
+            ]
+        run: node scripts/notify-discord.mjs

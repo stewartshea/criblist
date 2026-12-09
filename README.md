@@ -138,6 +138,16 @@ npm test             # runs both workspaces
 cd api && npm test   # vitest
 ```
 
+### CI notifications
+
+Every workflow ends in a `notify` job that posts its result to Discord through
+`scripts/notify-discord.mjs`: CI, container builds, docs deploys, preview
+environments (including the preview URL), and releases.
+
+Set the repository secret `DISCORD_WEBHOOK` to the channel webhook. Without
+it the script logs a message and succeeds, so forks and local runs still work;
+fork pull requests cannot read the secret and therefore stay quiet.
+
 ## Architecture
 
 - **Backend** — TypeScript + [Hono](https://hono.dev), JWT auth, Zod validation

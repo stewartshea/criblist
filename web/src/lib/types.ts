@@ -30,6 +30,40 @@ export interface Family {
 	code?: string;
 	role?: string;
 	memberCount?: number;
+	/** Days a deleted project/list stays recoverable. Defaults to 7. */
+	trashRetentionDays?: number;
+	/** Deleted projects + lists visible to this account, for the sidebar badge. */
+	trashCount?: number;
+}
+
+export interface TrashItem {
+	kind: ContainerKind;
+	id: number;
+	title: string;
+	visibility: Visibility;
+	ownerUserId: string;
+	projectId: number | null;
+	icon: string | null;
+	color: string | null;
+	deletedAt: string;
+	purgeAt: string;
+	daysRemaining: number;
+	taskCount: number;
+	deletedByUserId: string | null;
+	deletedByName: string | null;
+}
+
+export interface ArchivedItem {
+	kind: ContainerKind;
+	id: number;
+	title: string;
+	visibility: Visibility;
+	ownerUserId: string;
+	projectId: number | null;
+	icon: string | null;
+	color: string | null;
+	archivedAt: string;
+	taskCount: number;
 }
 
 export interface Member {
@@ -118,6 +152,10 @@ export interface Container {
 	columns: Column[];
 	createdAt?: string | null;
 	updatedAt?: string | null;
+	/** Set when the container sits in the trash. */
+	deletedAt?: string | null;
+	/** Set when the container is archived but not deleted. */
+	archivedAt?: string | null;
 	_pending?: boolean;
 }
 

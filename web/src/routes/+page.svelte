@@ -2,6 +2,7 @@
 	// The main workspace: a smart view, or a selected List / Project shown as a
 	// Wunderlist checklist OR a Trello Kanban board via the header switcher.
 	import {
+		Archive,
 		MoreHorizontal,
 		Pencil,
 		Trash2,
@@ -26,6 +27,7 @@
 	import SegmentedControl from '$lib/components/SegmentedControl.svelte';
 	import Modal from '$lib/components/Modal.svelte';
 	import ContainerIcon from '$lib/components/ContainerIcon.svelte';
+	import TrashView from '$lib/components/TrashView.svelte';
 	import { SMART_VIEW_ICONS, type IconComponent } from '$lib/icons';
 	import { containerTitle } from '$lib/format';
 	import type { SmartView, ViewMode, Visibility } from '$lib/types';
@@ -81,6 +83,12 @@
 		menuOpen = false;
 		editOpen = false;
 		await containerActions.remove(container.kind, container.id);
+	}
+	async function archiveContainer() {
+		if (!container) return;
+		menuOpen = false;
+		editOpen = false;
+		await containerActions.archive(container.kind, container.id);
 	}
 </script>
 
@@ -157,6 +165,9 @@
 						<button type="button" class="flex w-full min-h-[44px] items-center gap-2 px-4 text-sm text-ink hover:bg-surface2" on:click={openEdit}>
 							<Pencil size={15} strokeWidth={2.2} /> Edit
 						</button>
+						<button type="button" class="flex w-full min-h-[44px] items-center gap-2 px-4 text-sm text-ink hover:bg-surface2" on:click={archiveContainer}>
+							<Archive size={15} strokeWidth={2.2} /> Archive
+						</button>
 						<button type="button" class="flex w-full min-h-[44px] items-center gap-2 px-4 text-left text-sm text-danger-text hover:bg-surface2" on:click={removeContainer}>
 							<Trash2 size={15} strokeWidth={2.2} /> Delete
 						</button>
@@ -171,6 +182,8 @@
 	{:else}
 		<ListView tasks={containerTasks} {container} groupByColumn={container.kind === 'project'} emptyText="No tasks yet — add one above." />
 	{/if}
+{:else if selection.kind === 'trash'}
+	<TrashView />
 {:else}
 	<div class="rounded-2xl border border-dashed border-line-soft px-6 py-16 text-center">
 		<h1 class="font-display text-xl font-bold text-ink">Nothing selected</h1>

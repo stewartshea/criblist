@@ -7,7 +7,8 @@ import type { ContainerKind, SmartView, ViewMode, Visibility } from '$lib/types'
 
 export type Selection =
 	| { kind: 'smart'; id: SmartView }
-	| { kind: 'container'; containerKind: ContainerKind; id: number };
+	| { kind: 'container'; containerKind: ContainerKind; id: number }
+	| { kind: 'trash' };
 
 export interface CreateDefaults {
 	kind: ContainerKind;
@@ -101,6 +102,18 @@ export const uiActions = {
 				selection: { kind: 'container' as const, containerKind, id },
 				viewMode: view ?? s.viewMode,
 				mobileNavOpen: false
+			};
+			persist(next);
+			return next;
+		});
+	},
+	selectTrash() {
+		uiStore.update((s) => {
+			const next = {
+				...s,
+				selection: { kind: 'trash' as const },
+				mobileNavOpen: false,
+				wideView: false
 			};
 			persist(next);
 			return next;

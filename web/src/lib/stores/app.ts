@@ -209,10 +209,14 @@ export function splitCompleted(tasks: Task[]): { active: Task[]; completed: Task
 // ---------------------------------------------------------------------------
 
 export const privateContainers = derived(appStore, ($a) =>
-	$a.containers.filter((c) => c.visibility === 'private').sort(byPosition)
+	$a.containers
+		.filter((c) => c.visibility === 'private' && !c.archivedAt && !c.deletedAt)
+		.sort(byPosition)
 );
 export const familyContainers = derived(appStore, ($a) =>
-	$a.containers.filter((c) => c.visibility === 'family').sort(byPosition)
+	$a.containers
+		.filter((c) => c.visibility === 'family' && !c.archivedAt && !c.deletedAt)
+		.sort(byPosition)
 );
 
 /** Every distinct label in use, for the sheet's label suggestions. */
@@ -609,6 +613,20 @@ export const containerActions = {
 		}
 	},
 
+	async archive(kind: Container['kind'], id: number): Promise<void> {
+		const container = containerById(get(appStore), id, kind);
+		if (!container) return;
+		try {
+			if (kind === 'project') await projectsAPI.update(id, { archived: true });
+			else await listsAPI.update(id, { archived: true });
+			await loadApp();
+			uiActions.selectSmart('my_day');
+			notify(`Archived “${container.title}”. Find it in Recently deleted.`);
+		} catch (err) {
+			fail(errorMessage(err, 'Could not archive it.'));
+		}
+	},
+
 	async remove(kind: Container['kind'], id: number): Promise<void> {
 		const container = containerById(get(appStore), id, kind);
 		if (!container) return;
@@ -621,9 +639,20 @@ export const containerActions = {
 		}));
 		uiActions.selectSmart('my_day');
 		try {
-			if (container.kind === 'project') await projectsAPI.remove(id);
-			else await listsAPI.remove(id);
-			notify('Deleted.');
+			const result =
+				container.kind === 'project' ? await projectsAPI.remove(id) : await listsAPI.remove(id);
+			const retentionDays = Number((result as { retentionDays?: number })?.retentionDays ?? 7);
+			appStore.update((s) => ({
+				...s,
+				family: s.family
+					? { ...s.family, trashCount: (s.family.trashCount ?? 0) + 1 }
+					: s.family
+			}));
+			notify(
+				`Moved to Recently deleted. It stays recoverable for ${retentionDays} ${
+					retentionDays === 1 ? 'day' : 'days'
+				}.`
+			);
 		} catch (err) {
 			fail(errorMessage(err, 'Could not delete it.'));
 		}

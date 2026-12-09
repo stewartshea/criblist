@@ -9,6 +9,7 @@
 //   4. Kanban mechanics: moving a card between columns and toggling subtasks.
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import app from './server';
+import { getFamilyClient } from './namespaces';
 
 interface ApiResult {
   status: number;
@@ -320,6 +321,191 @@ describe('Criblist workspace API', () => {
     expect(boot.body.counts.starred).toBeGreaterThanOrEqual(1);
     expect(boot.body.counts.assignedToMe).toBeGreaterThanOrEqual(1);
     expect(boot.body.counts.inbox).toBeGreaterThanOrEqual(1);
+  });
+
+  // ── Trash: soft delete, restore, retention, purge ─────────────────────────
+
+  it('moves a deleted list to the trash, hides it, and restores it with its tasks', async () => {
+    const list = await req('POST', '/api/v1/lists', {
+      token: A.token,
+      body: { title: 'Trash me', visibility: 'family' },
+    });
+    expect(list.status).toBe(201);
+    const listId = list.body.list.id;
+
+    const task = await req('POST', '/api/v1/tasks', {
+      token: A.token,
+      body: { title: 'Nested task', listId },
+    });
+    expect(task.status).toBe(201);
+    const taskId = task.body.task.id;
+
+    const del = await req('DELETE', `/api/v1/lists/${listId}`, { token: A.token });
+    expect(del.status).toBe(200);
+    expect(del.body.retentionDays).toBe(7);
+    expect(typeof del.body.purgeAt).toBe('string');
+
+    let boot = await req('GET', '/api/v1/bootstrap', { token: A.token });
+    expect(boot.body.lists.find((l: any) => l.id === listId)).toBeUndefined();
+    expect(boot.body.tasks.find((t: any) => t.id === taskId)).toBeUndefined();
+    expect(boot.body.family.trashCount).toBeGreaterThanOrEqual(1);
+    expect(boot.body.family.trashRetentionDays).toBe(7);
+
+    const trash = await req('GET', '/api/v1/trash', { token: A.token });
+    expect(trash.status).toBe(200);
+    expect(trash.body.canManage).toBe(true);
+    const listed = trash.body.items.find((i: any) => i.kind === 'list' && i.id === listId);
+    expect(listed).toBeTruthy();
+    expect(listed.taskCount).toBe(1);
+    expect(listed.deletedByName).toBe('Olivia Owner');
+    expect(listed.daysRemaining).toBeGreaterThanOrEqual(6);
+
+    const restored = await req('POST', `/api/v1/trash/list/${listId}/restore`, { token: A.token });
+    expect(restored.status).toBe(200);
+
+    boot = await req('GET', '/api/v1/bootstrap', { token: A.token });
+    expect(boot.body.lists.find((l: any) => l.id === listId)).toBeTruthy();
+    expect(boot.body.tasks.find((t: any) => t.id === taskId)).toBeTruthy();
+  });
+
+  it('hides the lists and tasks nested under a deleted project until it is restored', async () => {
+    const project = await req('POST', '/api/v1/projects', {
+      token: A.token,
+      body: { title: 'Project in the trash', visibility: 'family' },
+    });
+    const projectId = project.body.project.id;
+    const list = await req('POST', '/api/v1/lists', {
+      token: A.token,
+      body: { title: 'Nested list', visibility: 'family', projectId },
+    });
+    const listId = list.body.list.id;
+    const task = await req('POST', '/api/v1/tasks', {
+      token: A.token,
+      body: { title: 'Nested under project', listId },
+    });
+    const taskId = task.body.task.id;
+
+    expect((await req('DELETE', `/api/v1/projects/${projectId}`, { token: A.token })).status).toBe(200);
+
+    let boot = await req('GET', '/api/v1/bootstrap', { token: A.token });
+    expect(boot.body.projects.find((p: any) => p.id === projectId)).toBeUndefined();
+    expect(boot.body.lists.find((l: any) => l.id === listId)).toBeUndefined();
+    expect(boot.body.tasks.find((t: any) => t.id === taskId)).toBeUndefined();
+
+    const trash = await req('GET', '/api/v1/trash', { token: A.token });
+    const listed = trash.body.items.find((i: any) => i.kind === 'project' && i.id === projectId);
+    expect(listed).toBeTruthy();
+    expect(listed.taskCount).toBe(1);
+
+    const restored = await req('POST', `/api/v1/trash/project/${projectId}/restore`, {
+      token: A.token,
+    });
+    expect(restored.status).toBe(200);
+
+    boot = await req('GET', '/api/v1/bootstrap', { token: A.token });
+    expect(boot.body.projects.find((p: any) => p.id === projectId)).toBeTruthy();
+    expect(boot.body.lists.find((l: any) => l.id === listId)).toBeTruthy();
+    expect(boot.body.tasks.find((t: any) => t.id === taskId)).toBeTruthy();
+  });
+
+  it('lets an owner change the family retention window but not a member', async () => {
+    const changed = await req('PATCH', '/api/v1/trash/settings', {
+      token: A.token,
+      body: { retentionDays: 14 },
+    });
+    expect(changed.status).toBe(200);
+    expect(changed.body.retentionDays).toBe(14);
+
+    const boot = await req('GET', '/api/v1/bootstrap', { token: A.token });
+    expect(boot.body.family.trashRetentionDays).toBe(14);
+
+    const denied = await req('PATCH', '/api/v1/trash/settings', {
+      token: B.token,
+      body: { retentionDays: 3 },
+    });
+    expect(denied.status).toBe(403);
+
+    // Put the window back so the purge test below is deterministic.
+    await req('PATCH', '/api/v1/trash/settings', { token: A.token, body: { retentionDays: 7 } });
+  });
+
+  it('hides an archived list from the workspace and lists it for unarchiving', async () => {
+    const list = await req('POST', '/api/v1/lists', {
+      token: A.token,
+      body: { title: 'Archive me', visibility: 'family' },
+    });
+    const listId = list.body.list.id;
+
+    const archived = await req('PATCH', `/api/v1/lists/${listId}`, {
+      token: A.token,
+      body: { archived: true },
+    });
+    expect(archived.status).toBe(200);
+    expect(archived.body.list.archivedAt).toBeTruthy();
+
+    let boot = await req('GET', '/api/v1/bootstrap', { token: A.token });
+    expect(boot.body.lists.find((l: any) => l.id === listId)).toBeUndefined();
+
+    let trash = await req('GET', '/api/v1/trash', { token: A.token });
+    expect(
+      trash.body.archivedItems.find((i: any) => i.kind === 'list' && i.id === listId),
+    ).toBeTruthy();
+
+    // Archived items are kept indefinitely, not purged on the delete window.
+    const db = getFamilyClient(A.familyId);
+    await db.execute({
+      sql: 'UPDATE lists SET archived_at = ? WHERE id = ?',
+      args: [new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString(), listId],
+    });
+    trash = await req('GET', '/api/v1/trash', { token: A.token });
+    expect(
+      trash.body.archivedItems.find((i: any) => i.kind === 'list' && i.id === listId),
+    ).toBeTruthy();
+
+    const unarchived = await req('PATCH', `/api/v1/lists/${listId}`, {
+      token: A.token,
+      body: { archived: false },
+    });
+    expect(unarchived.status).toBe(200);
+    boot = await req('GET', '/api/v1/bootstrap', { token: A.token });
+    expect(boot.body.lists.find((l: any) => l.id === listId)).toBeTruthy();
+  });
+
+  it('purges items whose retention window has elapsed', async () => {
+    const list = await req('POST', '/api/v1/lists', {
+      token: A.token,
+      body: { title: 'Expired item', visibility: 'family' },
+    });
+    const listId = list.body.list.id;
+    expect((await req('DELETE', `/api/v1/lists/${listId}`, { token: A.token })).status).toBe(200);
+
+    const db = getFamilyClient(A.familyId);
+    const old = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000).toISOString();
+    await db.execute({
+      sql: 'UPDATE lists SET deleted_at = ? WHERE id = ?',
+      args: [old, listId],
+    });
+
+    const trash = await req('GET', '/api/v1/trash', { token: A.token });
+    expect(trash.body.items.find((i: any) => i.kind === 'list' && i.id === listId)).toBeUndefined();
+
+    const row = await db.execute({ sql: 'SELECT id FROM lists WHERE id = ?', args: [listId] });
+    expect(row.rows).toHaveLength(0);
+  });
+
+  it('permanently deletes an item from the trash on request', async () => {
+    const project = await req('POST', '/api/v1/projects', {
+      token: A.token,
+      body: { title: 'Delete forever', visibility: 'family' },
+    });
+    const projectId = project.body.project.id;
+    await req('DELETE', `/api/v1/projects/${projectId}`, { token: A.token });
+
+    const purged = await req('DELETE', `/api/v1/trash/project/${projectId}`, { token: A.token });
+    expect(purged.status).toBe(200);
+
+    const trash = await req('GET', '/api/v1/trash', { token: A.token });
+    expect(trash.body.items.find((i: any) => i.kind === 'project' && i.id === projectId)).toBeUndefined();
   });
 });
 

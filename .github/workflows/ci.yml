@@ -81,3 +81,30 @@ jobs:
       - name: Build
         working-directory: site
         run: npm run build
+
+  # One notification for the whole run rather than one per job, so a red X reads
+  # as "CI failed" with the failing jobs listed, and a green X is a single
+  # message. `always()` means a cancelled or failed run still reports; the
+  # webhook secret is unavailable to fork pull requests and the script no-ops.
+  notify:
+    name: Notify Discord
+    needs: [api, web, site]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Post the result
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK }}
+          DISCORD_TITLE: CI
+          DISCORD_STATUS: ${{ (needs.api.result == 'failure' || needs.web.result == 'failure' || needs.site.result == 'failure') && 'failure' || (needs.api.result == 'cancelled' || needs.web.result == 'cancelled' || needs.site.result == 'cancelled') && 'cancelled' || 'success' }}
+          DISCORD_DESCRIPTION: API tests, web type-check/build, and the docs site build.
+          DISCORD_FIELDS: |
+            [
+              {"name":"API tests","value":"${{ needs.api.result }}","inline":true},
+              {"name":"Web check & build","value":"${{ needs.web.result }}","inline":true},
+              {"name":"Docs site build","value":"${{ needs.site.result }}","inline":true}
+            ]
+        run: node scripts/notify-discord.mjs

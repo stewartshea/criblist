@@ -13,6 +13,7 @@ import axios, { type AxiosInstance } from 'axios';
 import { browser } from '$app/environment';
 import { writable } from 'svelte/store';
 import type {
+	ArchivedItem,
 	Column,
 	Container,
 	Family,
@@ -20,6 +21,7 @@ import type {
 	Priority,
 	Subtask,
 	Task,
+	TrashItem,
 	User,
 	ViewMode,
 	Visibility
@@ -263,6 +265,36 @@ export interface FamilyRestoreResult {
 	message: string;
 	restored: FamilyExportCounts;
 }
+
+// ---------------------------------------------------------------------------
+// Trash — deleted projects/lists, restore, purge, and the retention window
+// ---------------------------------------------------------------------------
+
+export interface TrashResponse {
+	items: TrashItem[];
+	archivedItems: ArchivedItem[];
+	retentionDays: number;
+	canManage: boolean;
+}
+
+export const trashAPI = {
+	list: () =>
+		api
+			.get<TrashResponse>('/trash')
+			.then((r) => r.data),
+	restore: (kind: TrashItem['kind'], id: number) =>
+		api.post<{ item: Container }>(`/trash/${kind}/${id}/restore`).then((r) => r.data.item),
+	purge: (kind: TrashItem['kind'], id: number) =>
+		api.delete(`/trash/${kind}/${id}`).then((r) => r.data),
+	unarchive: (kind: ArchivedItem['kind'], id: number) =>
+		kind === 'project'
+			? projectsAPI.update(id, { archived: false })
+			: listsAPI.update(id, { archived: false }),
+	setRetention: (retentionDays: number) =>
+		api
+			.patch<{ retentionDays: number }>('/trash/settings', { retentionDays })
+			.then((r) => r.data.retentionDays)
+};
 
 // ---------------------------------------------------------------------------
 // Platform admin — instance settings, system overview, and the registry view

@@ -29,6 +29,16 @@ import {
   subtaskShape,
   taskShape,
 } from '../workspace-core';
+import {
+  getTrashRetentionDays,
+  listArchived,
+  listTrash,
+  purgeContainer,
+  purgeExpired,
+  restoreContainer,
+  setTrashRetentionDays,
+  softDeleteContainer,
+} from '../trash';
 
 const workspaceRoutes = new Hono<AuthEnv>();
 
@@ -49,6 +59,19 @@ const columnInputSchema = z.object({
 
 function visible(visibility: unknown, ownerUserId: unknown, userId: string): boolean {
   return visibility === 'family' || ownerUserId === userId;
+}
+
+async function familyRole(db: SqliteFacade, userId: string): Promise<string | null> {
+  const res = await db.execute({
+    sql: 'SELECT role FROM user_households WHERE user_id = ? AND household_id = ? LIMIT 1',
+    args: [userId, NAMESPACE_HOUSEHOLD_ID],
+  });
+  const row = res.rows[0];
+  return row ? String(row.role) : null;
+}
+
+function canManageTrash(role: string | null): boolean {
+  return role === 'owner' || role === 'admin';
 }
 
 async function loadTask(db: SqliteFacade, id: number): Promise<any | null> {
@@ -115,6 +138,15 @@ workspaceRoutes.get('/bootstrap', async (c) => {
     args: [familyId],
   });
   const fam = (famRes.rows[0] as any) ?? null;
+  const role = (await familyRole(db, userId)) ?? 'member';
+  const trashRetentionDays = await getTrashRetentionDays(db);
+  const trashCountRes = await db.execute({
+    sql: `SELECT
+            (SELECT COUNT(*) FROM projects WHERE deleted_at IS NOT NULL AND (visibility = 'family' OR owner_user_id = ?)) +
+            (SELECT COUNT(*) FROM lists WHERE deleted_at IS NOT NULL AND (visibility = 'family' OR owner_user_id = ?)) AS cnt`,
+    args: [userId, userId],
+  });
+  const trashCount = Number((trashCountRes.rows[0] as any)?.cnt ?? 0);
 
   const memberRes = await db.execute({
     sql: `SELECT fm.id, fm.name, fm.member_type, fm.email, fm.avatar, fm.color, fm.user_id, uh.role AS account_role
@@ -136,19 +168,38 @@ workspaceRoutes.get('/bootstrap', async (c) => {
     hasAccount: Boolean(r.user_id),
   }));
 
-  // Privacy: family-visible OR owned by me.
+  // Privacy: family-visible OR owned by me. Trash is excluded: the active
+  // workspace never shows a deleted project/list, or anything nested in one.
   const projectRes = await db.execute({
-    sql: `SELECT * FROM projects WHERE (visibility = 'family' OR owner_user_id = ?)
+    sql: `SELECT * FROM projects
+          WHERE deleted_at IS NULL AND archived_at IS NULL
+            AND (visibility = 'family' OR owner_user_id = ?)
           ORDER BY position, id`,
     args: [userId],
   });
   const listRes = await db.execute({
-    sql: `SELECT * FROM lists WHERE (visibility = 'family' OR owner_user_id = ?)
+    sql: `SELECT * FROM lists
+          WHERE deleted_at IS NULL AND archived_at IS NULL
+            AND (project_id IS NULL OR project_id IN (
+                  SELECT id FROM projects WHERE deleted_at IS NULL AND archived_at IS NULL
+                ))
+            AND (visibility = 'family' OR owner_user_id = ?)
           ORDER BY position, id`,
     args: [userId],
   });
   const taskRes = await db.execute({
-    sql: `SELECT * FROM tasks WHERE (visibility = 'family' OR owner_user_id = ?)
+    sql: `SELECT * FROM tasks
+          WHERE (list_id IS NULL OR list_id IN (
+                  SELECT id FROM lists
+                  WHERE deleted_at IS NULL AND archived_at IS NULL
+                    AND (project_id IS NULL OR project_id IN (
+                      SELECT id FROM projects WHERE deleted_at IS NULL AND archived_at IS NULL
+                    ))
+                ))
+            AND (project_id IS NULL OR project_id IN (
+                  SELECT id FROM projects WHERE deleted_at IS NULL AND archived_at IS NULL
+                ))
+            AND (visibility = 'family' OR owner_user_id = ?)
           ORDER BY position, id`,
     args: [userId],
   });
@@ -221,7 +272,9 @@ workspaceRoutes.get('/bootstrap', async (c) => {
     user: user
       ? { id: user.id, email: user.email, firstName: user.first_name, lastName: user.last_name, isPlatformAdmin: admin }
       : null,
-    family: fam ? { id: fam.family_id, name: fam.name, code: fam.family_code } : { id: familyId },
+    family: fam
+      ? { id: fam.family_id, name: fam.name, code: fam.family_code, role, trashRetentionDays, trashCount }
+      : { id: familyId, role, trashRetentionDays, trashCount },
     members,
     projects,
     lists,
@@ -229,6 +282,58 @@ workspaceRoutes.get('/bootstrap', async (c) => {
     tasks,
     counts,
   });
+});
+
+// ---------------------------------------------------------------------------
+// Trash — deleted projects and lists, restore, purge, and the retention window
+// ---------------------------------------------------------------------------
+workspaceRoutes.get('/trash', async (c) => {
+  const db = c.get('db');
+  const userId = c.get('userId');
+  const role = await familyRole(db, userId);
+  const { items, retentionDays } = await listTrash(db, userId);
+  const archivedItems = await listArchived(db, userId);
+  return c.json({ items, archivedItems, retentionDays, canManage: canManageTrash(role) });
+});
+
+workspaceRoutes.patch(
+  '/trash/settings',
+  zValidator(
+    'json',
+    z.object({ retentionDays: z.number().int().min(1).max(365) }),
+  ),
+  async (c) => {
+    const db = c.get('db');
+    const userId = c.get('userId');
+    const role = await familyRole(db, userId);
+    if (!canManageTrash(role)) return c.json({ error: 'Owner or admin required' }, 403);
+
+    const retentionDays = await setTrashRetentionDays(db, c.req.valid('json').retentionDays);
+    // A shorter window applies to what is already in the trash, not just to
+    // future deletes.
+    await purgeExpired(db);
+    return c.json({ retentionDays });
+  },
+);
+
+workspaceRoutes.post('/trash/:kind/:id{[0-9]+}/restore', async (c) => {
+  const db = c.get('db');
+  const userId = c.get('userId');
+  const kind = c.req.param('kind');
+  if (kind !== 'project' && kind !== 'list') return c.json({ error: 'Unknown item kind' }, 400);
+  const result = await restoreContainer(db, kind, Number(c.req.param('id')), userId);
+  if ('error' in result) return c.json({ error: result.error }, result.status);
+  return c.json({ item: result.item });
+});
+
+workspaceRoutes.delete('/trash/:kind/:id{[0-9]+}', async (c) => {
+  const db = c.get('db');
+  const userId = c.get('userId');
+  const kind = c.req.param('kind');
+  if (kind !== 'project' && kind !== 'list') return c.json({ error: 'Unknown item kind' }, 400);
+  const purged = await purgeContainer(db, kind, Number(c.req.param('id')), userId);
+  if (!purged) return c.json({ error: 'Not found in the trash' }, 404);
+  return c.json({ message: 'Deleted permanently' });
 });
 
 // ---------------------------------------------------------------------------
@@ -325,12 +430,13 @@ workspaceRoutes.delete('/projects/:id{[0-9]+}', async (c) => {
   const db = c.get('db');
   const userId = c.get('userId');
   const id = Number(c.req.param('id'));
-  const res = await db.execute({ sql: 'SELECT * FROM projects WHERE id = ? LIMIT 1', args: [id] });
-  const project = res.rows[0] as any;
-  if (!project) return c.json({ error: 'Project not found' }, 404);
-  if (!visible(project.visibility, project.owner_user_id, userId)) return c.json({ error: 'Project not found' }, 404);
-  await db.execute({ sql: 'DELETE FROM projects WHERE id = ?', args: [id] });
-  return c.json({ message: 'Project deleted' });
+  const result = await softDeleteContainer(db, 'project', id, userId);
+  if (!result) return c.json({ error: 'Project not found' }, 404);
+  return c.json({
+    message: 'Project moved to recently deleted',
+    purgeAt: result.purgeAt,
+    retentionDays: result.retentionDays,
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -436,12 +542,13 @@ workspaceRoutes.delete('/lists/:id{[0-9]+}', async (c) => {
   const db = c.get('db');
   const userId = c.get('userId');
   const id = Number(c.req.param('id'));
-  const res = await db.execute({ sql: 'SELECT * FROM lists WHERE id = ? LIMIT 1', args: [id] });
-  const list = res.rows[0] as any;
-  if (!list) return c.json({ error: 'List not found' }, 404);
-  if (!visible(list.visibility, list.owner_user_id, userId)) return c.json({ error: 'List not found' }, 404);
-  await db.execute({ sql: 'DELETE FROM lists WHERE id = ?', args: [id] });
-  return c.json({ message: 'List deleted' });
+  const result = await softDeleteContainer(db, 'list', id, userId);
+  if (!result) return c.json({ error: 'List not found' }, 404);
+  return c.json({
+    message: 'List moved to recently deleted',
+    purgeAt: result.purgeAt,
+    retentionDays: result.retentionDays,
+  });
 });
 
 // ---------------------------------------------------------------------------
