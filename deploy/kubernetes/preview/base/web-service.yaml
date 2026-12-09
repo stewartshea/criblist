@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: criblist-preview-web
+  labels:
+    app: criblist-preview-web
+spec:
+  type: ClusterIP
+  selector:
+    app: criblist-preview-web
+  ports:
+    - name: web
+      # The HTTPRoute points at 80; the container listens on 3011.
+      port: 80
+      targetPort: 3011
+      protocol: TCP
