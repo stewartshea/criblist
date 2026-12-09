@@ -121,3 +121,25 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           cache-from: type=gha,scope=${{ matrix.service }}
           cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+
+  notify:
+    name: Notify Discord
+    needs: build
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Post the result
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK }}
+          DISCORD_TITLE: Container build
+          DISCORD_STATUS: ${{ needs.build.result == 'failure' && 'failure' || needs.build.result == 'cancelled' && 'cancelled' || 'success' }}
+          DISCORD_DESCRIPTION: Built the api and web images and, where the token allows, pushed them to GHCR.
+          DISCORD_FIELDS: |
+            [
+              {"name":"Build","value":"${{ needs.build.result }}","inline":true},
+              {"name":"Event","value":"${{ github.event_name }}","inline":true}
+            ]
+        run: node scripts/notify-discord.mjs

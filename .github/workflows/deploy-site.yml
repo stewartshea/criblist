@@ -76,3 +76,25 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+
+  notify:
+    name: Notify Discord
+    needs: [build, deploy]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Post the result
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK }}
+          DISCORD_TITLE: Docs site
+          DISCORD_STATUS: ${{ (needs.build.result == 'failure' || needs.deploy.result == 'failure') && 'failure' || (needs.build.result == 'cancelled' || needs.deploy.result == 'cancelled') && 'cancelled' || 'success' }}
+          DISCORD_DESCRIPTION: ${{ github.event_name == 'pull_request' && 'Built the docs site for review.' || 'Built and published the docs site to GitHub Pages.' }}
+          DISCORD_FIELDS: |
+            [
+              {"name":"Build","value":"${{ needs.build.result }}","inline":true},
+              {"name":"Deploy","value":"${{ needs.deploy.result }}","inline":true}
+            ]
+        run: node scripts/notify-discord.mjs
