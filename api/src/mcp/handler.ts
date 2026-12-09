@@ -13,7 +13,7 @@ import { getFamilyClient } from '../namespaces';
 import { log } from '../logger';
 import { resolveMcpToken, touchMcpToken } from './tokens';
 import { checkRateLimit } from './rate-limit';
-import { registerTools } from './tools';
+import { registerResources, registerTools } from './tools';
 
 function jsonRpcError(code: number, message: string) {
   return { jsonrpc: '2.0' as const, id: null, error: { code, message } };
@@ -65,6 +65,12 @@ export function createMcpEndpoint() {
 
     const server = new McpServer({ name: 'criblist', version: '1.0.0' });
     registerTools(server, {
+      familyId: resolved.familyId,
+      userId: resolved.userId,
+      scopes: resolved.scopes,
+      allowPrivate: resolved.allowPrivate,
+    });
+    registerResources(server, {
       familyId: resolved.familyId,
       userId: resolved.userId,
       scopes: resolved.scopes,

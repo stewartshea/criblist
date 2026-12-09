@@ -99,6 +99,10 @@ async function callTool(token: string, name: string, args: Record<string, unknow
   return mcp(token, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name, arguments: args } });
 }
 
+async function readResource(token: string, uri: string) {
+  return mcp(token, { jsonrpc: '2.0', id: 3, method: 'resources/read', params: { uri } });
+}
+
 /** Read `structuredContent` off a tools/call result. */
 function sc(res: { body: any }): any {
   return res.body.result.structuredContent;
@@ -260,6 +264,22 @@ describe('mcp endpoint', () => {
         'create_container',
       ]),
     );
+  });
+
+  it('advertises and serves the family export resource', async () => {
+    const { plaintext } = await mintToken(A.token);
+
+    const list = await mcp(plaintext, { jsonrpc: '2.0', id: 4, method: 'resources/list' });
+    const uris = (list.body.result.resources as Array<{ uri: string }>).map((r) => r.uri);
+    expect(uris).toContain('criblist://family/export');
+
+    const read = await readResource(plaintext, 'criblist://family/export');
+    expect(read.status).toBe(200);
+    const content = read.body.result.contents[0];
+    expect(content.mimeType).toBe('application/json');
+    const payload = JSON.parse(content.text);
+    expect(payload.format).toBe('criblist-family-export');
+    expect(payload.lists.some((l: any) => l.id === created.privateListId)).toBe(true);
   });
 
   it('accepts an initialized notification and serves stateless calls without a session', async () => {
@@ -461,5 +481,15 @@ describe('mcp privacy boundary', () => {
     const get = await callTool(plaintext, 'get_task', { task_id: created.privateTaskId });
     expect(get.body.result.isError).toBe(true);
     void otherFamilyId;
+  });
+
+  it("filters B's family export resource to what B can see", async () => {
+    const b = await mintToken(B.token, { name: 'B export agent' });
+    const read = await readResource(b.plaintext, 'criblist://family/export');
+    expect(read.status).toBe(200);
+    const payload = JSON.parse(read.body.result.contents[0].text);
+    expect(payload.scope).toBe('visible');
+    expect(payload.lists.some((l: any) => l.id === created.familyListId)).toBe(true);
+    expect(payload.lists.some((l: any) => l.id === created.privateListId)).toBe(false);
   });
 });

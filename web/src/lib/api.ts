@@ -225,8 +225,44 @@ export const familiesAPI = {
 	join: (familyId: string, token: string) =>
 		api
 			.post<{ message: string; familyId: string; token: string }>('/families/join', { familyId, token })
-			.then((r) => r.data)
+			.then((r) => r.data),
+	/** The family's whole workspace as JSON (owner/admin get everything; a member gets what they can see). */
+	exportData: (familyId: string) =>
+		api.get<FamilyExport>(`/families/${familyId}/export`).then((r) => r.data),
+	/** Replace the family's workspace from a previously exported JSON payload (owner/admin only). */
+	restore: (familyId: string, payload: unknown) =>
+		api.post<FamilyRestoreResult>(`/families/${familyId}/restore`, payload).then((r) => r.data)
 };
+
+export interface FamilyExportCounts {
+	members: number;
+	projects: number;
+	lists: number;
+	columns: number;
+	tasks: number;
+	subtasks: number;
+}
+
+/** The JSON export/restore payload — see `api/src/family-export.ts`. */
+export interface FamilyExport {
+	format: string;
+	version: number;
+	/** `full` when an owner/admin exported, `visible` when scoped to the caller. */
+	scope: 'full' | 'visible';
+	exportedAt: string;
+	family: { id: string; name: string | null };
+	counts: FamilyExportCounts;
+	members: unknown[];
+	projects: unknown[];
+	lists: unknown[];
+	columns: unknown[];
+	tasks: unknown[];
+}
+
+export interface FamilyRestoreResult {
+	message: string;
+	restored: FamilyExportCounts;
+}
 
 // ---------------------------------------------------------------------------
 // Platform admin — instance settings, system overview, and the registry view
