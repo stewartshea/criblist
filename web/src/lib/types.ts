@@ -66,6 +66,41 @@ export interface ArchivedItem {
 	taskCount: number;
 }
 
+/** The kind of thing an activity event is about. */
+export type ActivityEntityType =
+	| 'project'
+	| 'list'
+	| 'column'
+	| 'task'
+	| 'subtask'
+	| 'member'
+	| 'invitation'
+	| 'household'
+	| 'family';
+
+/** One entry in the family activity stream (see `api/src/activity.ts`). */
+export interface ActivityEvent {
+	id: number;
+	actorUserId: string;
+	actorName: string;
+	/** A dotted verb, e.g. `task.completed`, `project.archived`. */
+	action: string;
+	entityType: ActivityEntityType;
+	entityId: string | null;
+	/** A verb phrase without the actor: "completed the task “Buy milk”". */
+	summary: string;
+	metadata: Record<string, unknown>;
+	visibility: Visibility;
+	createdAt: string;
+}
+
+export interface ActivityPage {
+	events: ActivityEvent[];
+	/** The id to pass as `before` for the next page, or null at the end. */
+	nextCursor: number | null;
+	hasMore: boolean;
+}
+
 export interface Member {
 	id: number;
 	name: string;

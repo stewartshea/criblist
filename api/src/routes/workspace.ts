@@ -39,12 +39,30 @@ import {
   setTrashRetentionDays,
   softDeleteContainer,
 } from '../trash';
+import {
+  listActivity,
+  recordActivity,
+  syncActivityVisibility,
+  userDisplayName,
+  type ActivityEntityType,
+} from '../activity';
 
 const workspaceRoutes = new Hono<AuthEnv>();
 
 const VISIBILITY = z.enum(['private', 'family']);
 const PRIORITY = z.enum(['low', 'normal', 'high', 'urgent']);
 const VIEW = z.enum(['list', 'board']);
+const ACTIVITY_ENTITY_TYPES = new Set<ActivityEntityType>([
+  'project',
+  'list',
+  'column',
+  'task',
+  'subtask',
+  'member',
+  'invitation',
+  'household',
+  'family',
+]);
 
 const columnInputSchema = z.object({
   title: z.string().min(1),
@@ -312,6 +330,18 @@ workspaceRoutes.patch(
     // A shorter window applies to what is already in the trash, not just to
     // future deletes.
     await purgeExpired(db);
+    await recordActivity(db, {
+      actorUserId: userId,
+      action: 'household.trash_retention_changed',
+      entityType: 'household',
+      entityId: NAMESPACE_HOUSEHOLD_ID,
+      summary: `changed the Recently deleted window to ${retentionDays} ${
+        retentionDays === 1 ? 'day' : 'days'
+      }`,
+      visibility: 'family',
+      ownerUserId: userId,
+      metadata: { retentionDays },
+    });
     return c.json({ retentionDays });
   },
 );
@@ -334,6 +364,31 @@ workspaceRoutes.delete('/trash/:kind/:id{[0-9]+}', async (c) => {
   const purged = await purgeContainer(db, kind, Number(c.req.param('id')), userId);
   if (!purged) return c.json({ error: 'Not found in the trash' }, 404);
   return c.json({ message: 'Deleted permanently' });
+});
+
+// ---------------------------------------------------------------------------
+// Activity — the family's append-only audit stream, newest first
+// ---------------------------------------------------------------------------
+workspaceRoutes.get('/activity', async (c) => {
+  const db = c.get('db');
+  const userId = c.get('userId');
+  const q = c.req.query();
+
+  const limit = q.limit ? Number(q.limit) : null;
+  const before = q.before ? Number(q.before) : null;
+  const entityType =
+    q.entityType && ACTIVITY_ENTITY_TYPES.has(q.entityType as ActivityEntityType)
+      ? (q.entityType as ActivityEntityType)
+      : null;
+
+  const page = await listActivity(db, userId, {
+    limit,
+    before,
+    entityType,
+    action: q.action ?? null,
+    actorUserId: q.actor ?? null,
+  });
+  return c.json(page);
 });
 
 // ---------------------------------------------------------------------------
@@ -371,6 +426,16 @@ workspaceRoutes.post(
     });
     const res = await db.execute({ sql: 'SELECT * FROM projects WHERE id = ?', args: [id] });
     const cols = await db.execute({ sql: 'SELECT * FROM board_columns WHERE project_id = ? ORDER BY position, id', args: [id] });
+    await recordActivity(db, {
+      actorUserId: userId,
+      action: 'project.created',
+      entityType: 'project',
+      entityId: id,
+      summary: `created the project “${body.title}”`,
+      visibility: body.visibility ?? 'family',
+      ownerUserId: userId,
+      metadata: { title: body.title },
+    });
     return c.json(
       { project: { ...projectShape(res.rows[0]), columns: cols.rows.map((r) => columnShape(r)) } },
       201,
@@ -420,6 +485,37 @@ workspaceRoutes.patch(
     set('updated_at', isoNow());
     args.push(id);
     await db.execute({ sql: `UPDATE projects SET ${sets.join(', ')} WHERE id = ?`, args });
+
+    const title = body.title ?? String(project.title);
+    const nextVisibility = body.visibility ?? (project.visibility as 'private' | 'family');
+    if (Object.keys(body).length > 0) {
+      if (body.visibility !== undefined && body.visibility !== project.visibility) {
+        await syncActivityVisibility(db, 'project', id, nextVisibility, String(project.owner_user_id));
+      }
+      let action = 'project.updated';
+      let summary = `updated the project “${title}”`;
+      if (body.archived !== undefined) {
+        action = body.archived ? 'project.archived' : 'project.unarchived';
+        summary = body.archived
+          ? `archived the project “${title}”`
+          : `unarchived the project “${title}”`;
+      } else if (body.visibility !== undefined && body.visibility !== project.visibility) {
+        action = 'project.visibility_changed';
+        summary = `made the project “${title}” ${
+          nextVisibility === 'private' ? 'private' : 'shared with the family'
+        }`;
+      }
+      await recordActivity(db, {
+        actorUserId: userId,
+        action,
+        entityType: 'project',
+        entityId: id,
+        summary,
+        visibility: nextVisibility,
+        ownerUserId: String(project.owner_user_id),
+        metadata: { title },
+      });
+    }
 
     const fresh = await db.execute({ sql: 'SELECT * FROM projects WHERE id = ?', args: [id] });
     return c.json({ project: projectShape(fresh.rows[0]) });
@@ -486,6 +582,16 @@ workspaceRoutes.post(
     });
     const res = await db.execute({ sql: 'SELECT * FROM lists WHERE id = ?', args: [id] });
     const cols = await db.execute({ sql: 'SELECT * FROM board_columns WHERE list_id = ? ORDER BY position, id', args: [id] });
+    await recordActivity(db, {
+      actorUserId: userId,
+      action: 'list.created',
+      entityType: 'list',
+      entityId: id,
+      summary: `created the list “${body.title}”`,
+      visibility: (body.visibility ?? inheritedVisibility ?? 'family') as 'private' | 'family',
+      ownerUserId: userId,
+      metadata: { title: body.title, projectId },
+    });
     return c.json({ list: { ...listShape(res.rows[0]), columns: cols.rows.map((r) => columnShape(r)) } }, 201);
   },
 );
@@ -532,6 +638,37 @@ workspaceRoutes.patch(
     set('updated_at', isoNow());
     args.push(id);
     await db.execute({ sql: `UPDATE lists SET ${sets.join(', ')} WHERE id = ?`, args });
+
+    const title = body.title ?? String(list.title);
+    const nextVisibility = body.visibility ?? (list.visibility as 'private' | 'family');
+    if (Object.keys(body).length > 0) {
+      if (body.visibility !== undefined && body.visibility !== list.visibility) {
+        await syncActivityVisibility(db, 'list', id, nextVisibility, String(list.owner_user_id));
+      }
+      let action = 'list.updated';
+      let summary = `updated the list “${title}”`;
+      if (body.archived !== undefined) {
+        action = body.archived ? 'list.archived' : 'list.unarchived';
+        summary = body.archived
+          ? `archived the list “${title}”`
+          : `unarchived the list “${title}”`;
+      } else if (body.visibility !== undefined && body.visibility !== list.visibility) {
+        action = 'list.visibility_changed';
+        summary = `made the list “${title}” ${
+          nextVisibility === 'private' ? 'private' : 'shared with the family'
+        }`;
+      }
+      await recordActivity(db, {
+        actorUserId: userId,
+        action,
+        entityType: 'list',
+        entityId: id,
+        summary,
+        visibility: nextVisibility,
+        ownerUserId: String(list.owner_user_id),
+        metadata: { title },
+      });
+    }
 
     const fresh = await db.execute({ sql: 'SELECT * FROM lists WHERE id = ?', args: [id] });
     return c.json({ list: listShape(fresh.rows[0]) });
@@ -739,6 +876,16 @@ workspaceRoutes.post(
       labels: body.labels ?? [],
       position: body.position ?? 0,
     });
+    await recordActivity(db, {
+      actorUserId: userId,
+      action: 'task.created',
+      entityType: 'task',
+      entityId: id,
+      summary: `created the task “${body.title}”`,
+      visibility: body.visibility ?? parent.visibility,
+      ownerUserId: userId,
+      metadata: { title: body.title, listId, projectId: parent.projectId },
+    });
     return c.json({ task: await fullTask(db, id) }, 201);
   },
 );
@@ -860,6 +1007,54 @@ workspaceRoutes.patch(
       }
     }
 
+    const title = body.title ?? String(task.title);
+    const nextVisibility = body.visibility ?? (task.visibility as 'private' | 'family');
+    if (Object.keys(body).length > 0) {
+      if (body.visibility !== undefined && body.visibility !== task.visibility) {
+        await syncActivityVisibility(db, 'task', id, nextVisibility, String(task.owner_user_id));
+      }
+      let action = 'task.updated';
+      let summary = `updated the task “${title}”`;
+      if (completedChange === true) {
+        action = 'task.completed';
+        summary = `completed the task “${title}”`;
+      } else if (completedChange === false) {
+        action = 'task.reopened';
+        summary = `reopened the task “${title}”`;
+      } else if (
+        body.listId !== undefined ||
+        body.projectId !== undefined ||
+        body.columnId !== undefined
+      ) {
+        action = 'task.moved';
+        summary = `moved the task “${title}”`;
+      } else if (body.assignedToUserId !== undefined) {
+        if (body.assignedToUserId) {
+          const assignee = await userDisplayName(db, body.assignedToUserId);
+          action = 'task.assigned';
+          summary = `assigned the task “${title}” to ${assignee}`;
+        } else {
+          action = 'task.unassigned';
+          summary = `unassigned the task “${title}”`;
+        }
+      } else if (body.visibility !== undefined && body.visibility !== task.visibility) {
+        action = 'task.visibility_changed';
+        summary = `made the task “${title}” ${
+          nextVisibility === 'private' ? 'private' : 'shared with the family'
+        }`;
+      }
+      await recordActivity(db, {
+        actorUserId: userId,
+        action,
+        entityType: 'task',
+        entityId: id,
+        summary,
+        visibility: nextVisibility,
+        ownerUserId: String(task.owner_user_id),
+        metadata: { title },
+      });
+    }
+
     return c.json({ task: await fullTask(db, id) });
   },
 );
@@ -872,6 +1067,16 @@ workspaceRoutes.delete('/tasks/:id{[0-9]+}', async (c) => {
   if (!task) return c.json({ error: 'Task not found' }, 404);
   if (!visible(task.visibility, task.owner_user_id, userId)) return c.json({ error: 'Task not found' }, 404);
   await db.execute({ sql: 'DELETE FROM tasks WHERE id = ?', args: [id] });
+  await recordActivity(db, {
+    actorUserId: userId,
+    action: 'task.deleted',
+    entityType: 'task',
+    entityId: id,
+    summary: `deleted the task “${task.title}”`,
+    visibility: task.visibility === 'private' ? 'private' : 'family',
+    ownerUserId: String(task.owner_user_id),
+    metadata: { title: task.title },
+  });
   return c.json({ message: 'Task deleted' });
 });
 
@@ -892,6 +1097,16 @@ workspaceRoutes.post(
     const body = c.req.valid('json');
     const id = await createSubtask(db, taskId, body.title, body.position ?? 0);
     const fresh = await db.execute({ sql: 'SELECT * FROM subtasks WHERE id = ?', args: [id] });
+    await recordActivity(db, {
+      actorUserId: userId,
+      action: 'subtask.created',
+      entityType: 'subtask',
+      entityId: id,
+      summary: `added the step “${body.title}” to “${task.title}”`,
+      visibility: task.visibility === 'private' ? 'private' : 'family',
+      ownerUserId: String(task.owner_user_id),
+      metadata: { title: body.title, taskId, taskTitle: task.title },
+    });
     return c.json({ subtask: subtaskShape(fresh.rows[0]), task: await fullTask(db, taskId) }, 201);
   },
 );
@@ -934,6 +1149,27 @@ workspaceRoutes.patch(
       args.push(subtaskId);
       await db.execute({ sql: `UPDATE subtasks SET ${sets.join(', ')} WHERE id = ?`, args });
     }
+    if (sets.length > 0) {
+      const title = body.title ?? String(subtask.title);
+      let action = 'subtask.updated';
+      let summary = `updated the step “${title}” on “${task.title}”`;
+      if (body.completed !== undefined && (Number(subtask.completed) === 1) !== body.completed) {
+        action = body.completed ? 'subtask.completed' : 'subtask.reopened';
+        summary = body.completed
+          ? `completed the step “${title}” on “${task.title}”`
+          : `reopened the step “${title}” on “${task.title}”`;
+      }
+      await recordActivity(db, {
+        actorUserId: userId,
+        action,
+        entityType: 'subtask',
+        entityId: subtaskId,
+        summary,
+        visibility: task.visibility === 'private' ? 'private' : 'family',
+        ownerUserId: String(task.owner_user_id),
+        metadata: { title, taskId: Number(subtask.task_id), taskTitle: task.title },
+      });
+    }
     const fresh = await db.execute({ sql: 'SELECT * FROM subtasks WHERE id = ?', args: [subtaskId] });
     return c.json({ subtask: subtaskShape(fresh.rows[0]), task: await fullTask(db, Number(subtask.task_id)) });
   },
@@ -948,6 +1184,16 @@ workspaceRoutes.delete('/subtasks/:subtaskId{[0-9]+}', async (c) => {
   const task = await loadTask(db, Number(subtask.task_id));
   if (!task || !visible(task.visibility, task.owner_user_id, userId)) return c.json({ error: 'Subtask not found' }, 404);
   await db.execute({ sql: 'DELETE FROM subtasks WHERE id = ?', args: [subtaskId] });
+  await recordActivity(db, {
+    actorUserId: userId,
+    action: 'subtask.deleted',
+    entityType: 'subtask',
+    entityId: subtaskId,
+    summary: `deleted the step “${subtask.title}” from “${task.title}”`,
+    visibility: task.visibility === 'private' ? 'private' : 'family',
+    ownerUserId: String(task.owner_user_id),
+    metadata: { title: subtask.title, taskId: Number(subtask.task_id), taskTitle: task.title },
+  });
   return c.json({ message: 'Subtask deleted' });
 });
 

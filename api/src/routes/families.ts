@@ -13,6 +13,7 @@ import { getAppSettings, sendMail, smtpConfigured, baseUrl } from '../mail';
 import { renderFamilyInviteEmail } from '../mail-templates';
 import { jwtSecret, type AuthEnv } from '../auth';
 import { buildFamilyExport, familyExportSchema, restoreFamily } from '../family-export';
+import { recordActivity } from '../activity';
 
 const familyRoutes = new Hono<AuthEnv>();
 
@@ -165,6 +166,19 @@ familyRoutes.post('/invitations', zValidator('json', inviteSchema), async (c) =>
     }
   }
 
+  await recordActivity(db, {
+    actorUserId: userId,
+    action: 'member.invited',
+    entityType: 'invitation',
+    entityId: inviteId,
+    summary: 'sent a family invitation',
+    visibility: 'family',
+    ownerUserId: userId,
+    // The invited address is owner/admin-only elsewhere; keep it out of the
+    // family-wide stream rather than widening that boundary.
+    metadata: {},
+  });
+
   return c.json(
     {
       message: emailSent
@@ -210,6 +224,16 @@ familyRoutes.delete('/invitations/:inviteId{[0-9]+}', async (c) => {
 
   const inviteId = Number(c.req.param('inviteId'));
   await db.execute({ sql: 'DELETE FROM family_invitations WHERE id = ? AND family_id = ?', args: [inviteId, NAMESPACE_HOUSEHOLD_ID] });
+  await recordActivity(db, {
+    actorUserId: userId,
+    action: 'invitation.revoked',
+    entityType: 'invitation',
+    entityId: inviteId,
+    summary: 'revoked a family invitation',
+    visibility: 'family',
+    ownerUserId: userId,
+    metadata: {},
+  });
   return c.json({ message: 'Invitation revoked' });
 });
 
@@ -324,6 +348,18 @@ familyRoutes.post('/join', zValidator('json', joinSchema), async (c) => {
     args: [now, Number(invitation.id)],
   });
 
+  await recordActivity(target, {
+    actorUserId: userId,
+    actorName: `${row.first_name} ${row.last_name}`.trim() || me.email,
+    action: 'member.joined',
+    entityType: 'member',
+    entityId: memberId ?? userId,
+    summary: 'joined the family',
+    visibility: 'family',
+    ownerUserId: userId,
+    metadata: { email: me.email },
+  });
+
   return c.json({ ...accept, token: signToken(userId, me.email, familyId, 'member') });
 });
 
@@ -368,6 +404,16 @@ familyRoutes.get('/:id/export', async (c) => {
     scope: payload.scope,
     tasks: payload.counts.tasks,
   });
+  await recordActivity(db, {
+    actorUserId: userId,
+    action: 'family.exported',
+    entityType: 'family',
+    entityId: familyId,
+    summary: 'exported the family workspace',
+    visibility: 'family',
+    ownerUserId: userId,
+    metadata: { scope: payload.scope, counts: payload.counts },
+  });
   return c.json(payload);
 });
 
@@ -388,6 +434,16 @@ familyRoutes.post('/:id/restore', zValidator('json', familyExportSchema), async 
   const payload = c.req.valid('json');
   const restored = await restoreFamily(db, payload, { userId });
   c.get('log').info('family restored from JSON', { event: 'family_restore', ...restored });
+  await recordActivity(db, {
+    actorUserId: userId,
+    action: 'family.restored',
+    entityType: 'family',
+    entityId: familyId,
+    summary: 'restored the family workspace from a backup',
+    visibility: 'family',
+    ownerUserId: userId,
+    metadata: { counts: restored },
+  });
   return c.json({ message: 'Family restored', restored });
 });
 
