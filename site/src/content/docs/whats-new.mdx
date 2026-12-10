@@ -1,0 +1,18 @@
+---
+title: What's new
+description: Every CribList release, newest first — built from the project's GitHub releases.
+---
+
+import ReleaseFeed from '../../components/ReleaseFeed.astro';
+
+CribList ships often. Each release is a dated CalVer tag (for example
+`v2026.12.10`) with notes generated from the pull requests that went into it,
+and this page is assembled from the
+[GitHub releases](https://github.com/stewartshea/criblist/releases) when the site
+builds — so it stays current on its own, with no one editing a page by hand.
+
+<ReleaseFeed limit={15} />
+
+Looking for what is *planned* rather than shipped? See the
+[Roadmap →](project/roadmap/), or the
+[feature list →](features/) for everything in the app today.

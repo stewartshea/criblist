@@ -136,6 +136,20 @@ jobs:
             gh release create "${TAG}" --title "${TAG}" --generate-notes
           fi
 
+      - name: Refresh the docs site's What's new
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # A release created by the default GITHUB_TOKEN does not fire a
+          # `release` event — events from that token cannot start further runs —
+          # so ask for the docs build directly (workflow_dispatch is exempt).
+          # The site reads this release from the GitHub API at build time, so
+          # "What's new" updates with no site change and no manual dispatch.
+          gh workflow run deploy-site.yml --ref main
+          echo "Dispatched the docs site build; What's new will pick up ${TAG:-this release}."
+
       - name: Build and publish the images for this tag
         if: ${{ !inputs.dry_run }}
         env:
@@ -163,6 +177,7 @@ jobs:
               echo "Dry run — nothing tagged or released."
             else
               echo "- Tag pushed, and the container build dispatched for it."
+              echo "- The docs site build was dispatched, so \"What's new\" picks up this release."
               echo "- Images will publish as \`ghcr.io/${{ github.repository }}/{api,web}:${{ steps.tag.outputs.tag }}\`."
               echo "- The deploy job then pins the cluster to this tag via the ovh-flux repo."
             fi

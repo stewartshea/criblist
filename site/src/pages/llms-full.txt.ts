@@ -15,6 +15,9 @@ function stripNonProse(body: string): string {
 	return body
 		.split('\n')
 		.filter((line) => !/^\s*import\s.+from\s+['"]/.test(line))
+		// Drop bare JSX component lines (e.g. `<ReleaseFeed limit={15} />`),
+		// which render markup rather than documenting prose.
+		.filter((line) => !/^\s*<\/?[A-Z][A-Za-z0-9]*(\s[^>]*)?\/?>\s*$/.test(line))
 		.join('\n')
 		.trim();
 }

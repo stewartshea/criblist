@@ -1,0 +1,58 @@
+---
+// ReleaseNotes.astro
+// Renders parsed release-note blocks as real elements. Link segments become
+// anchors; nothing is interpreted as raw HTML.
+import type { NoteBlock } from '../lib/release-notes';
+
+interface Props {
+	blocks: NoteBlock[];
+}
+
+const { blocks } = Astro.props;
+---
+
+{
+	blocks.map((block) =>
+		block.kind === 'heading' ? (
+			<p class="ct-new__note-head">
+				{block.segments.map((segment) =>
+					segment.href ? (
+						<a href={segment.href} rel="noopener">
+							{segment.text}
+						</a>
+					) : (
+						<span>{segment.text}</span>
+					),
+				)}
+			</p>
+		) : block.kind === 'list' ? (
+			<ul class="ct-new__notes">
+				{block.items.map((item) => (
+					<li>
+						{item.map((segment) =>
+							segment.href ? (
+								<a href={segment.href} rel="noopener">
+									{segment.text}
+								</a>
+							) : (
+								<span>{segment.text}</span>
+							),
+						)}
+					</li>
+				))}
+			</ul>
+		) : (
+			<p class="ct-new__note-foot">
+				{block.segments.map((segment) =>
+					segment.href ? (
+						<a href={segment.href} rel="noopener">
+							{segment.text}
+						</a>
+					) : (
+						<span>{segment.text}</span>
+					),
+				)}
+			</p>
+		),
+	)
+}
