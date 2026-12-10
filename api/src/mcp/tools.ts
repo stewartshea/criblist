@@ -24,6 +24,7 @@ import {
 } from './tool-kit';
 import { callFamilyRoute } from './caller';
 import { templateBlueprintSchema } from '../templates';
+import { computeAvailability } from '../calendar-sync';
 
 const VISIBILITY = z.enum(['private', 'family']);
 const PRIORITY = z.enum(['low', 'normal', 'high', 'urgent']);
@@ -441,6 +442,76 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           task,
           column: column ? { id: column.id, title: column.title } : null,
           assignee: assignee ? { id: assignee.id, name: assignee.name, email: assignee.email } : null,
+        });
+      } catch (err) {
+        return toolError(err);
+      }
+    },
+  );
+
+  // ── Calendar ───────────────────────────────────────────────────────────────
+
+  server.registerTool(
+    'list_calendar_feeds',
+    {
+      title: 'List connected calendars',
+      description:
+        "List the caller's connected external calendars (ICS subscriptions), each with its share mode and sync status. A calendar's URL is a bearer secret and is only returned for calendars the caller owns; other household members' calendars show without a URL.",
+      annotations: READ,
+    },
+    async () => {
+      try {
+        const res = await callFamilyRoute<{ feeds: any[]; timezone: string }>({
+          ...ctx,
+          path: '/api/v1/calendars/feeds',
+          tool: 'list_calendar_feeds',
+        });
+        // A family-only token never sees a private calendar, even its owner's.
+        const feeds = ctx.allowPrivate
+          ? res.feeds
+          : res.feeds.filter((feed) => feed.shareMode !== 'private');
+        return jsonResult({ timezone: res.timezone, feeds, count: feeds.length });
+      } catch (err) {
+        return toolError(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    'list_calendar_events',
+    {
+      title: 'List calendar events & availability',
+      description:
+        'The unified family calendar for a date range: visible external events (busy-only events are redacted to "Busy"), CribList tasks due in the range, and per-day availability, so an agent can answer "when is the family free?". Defaults to the current month; the range is capped at 93 days.',
+      inputSchema: {
+        from: z.string().optional().describe('Start date, YYYY-MM-DD (default: first of the current month)'),
+        to: z.string().optional().describe('End date, YYYY-MM-DD (default: last of the current month)'),
+      },
+      annotations: READ,
+    },
+    async ({ from, to }) => {
+      try {
+        const query = new URLSearchParams();
+        if (from) query.set('from', from);
+        if (to) query.set('to', to);
+        const suffix = query.toString() ? `?${query}` : '';
+        const res = await callFamilyRoute<any>({
+          ...ctx,
+          path: `/api/v1/calendars/events${suffix}`,
+          tool: 'list_calendar_events',
+        });
+        if (ctx.allowPrivate) return jsonResult(res);
+        // Drop private calendars and recompute availability without them.
+        const privateIds = new Set(
+          (res.feeds as any[]).filter((f) => f.shareMode === 'private').map((f) => f.id),
+        );
+        const feeds = (res.feeds as any[]).filter((f) => !privateIds.has(f.id));
+        const events = (res.events as any[]).filter((e) => !privateIds.has(e.feedId));
+        return jsonResult({
+          ...res,
+          feeds,
+          events,
+          availability: computeAvailability(res.from, res.to, events, res.tasks),
         });
       } catch (err) {
         return toolError(err);

@@ -141,12 +141,26 @@ const templateSchema = z.object({
   updatedAt: nullableString,
 });
 
+// Inbound external calendars. `url` is a bearer secret: an export by a caller
+// who does not own the feed omits it, and a restore skips URLs it does not have.
+const calendarFeedSchema = z.object({
+  id: z.number().int().optional(),
+  ownerUserId: nullableString,
+  name: z.string().min(1),
+  url: nullableString,
+  color: nullableString,
+  shareMode: z.enum(['private', 'busy_only', 'family']).default('busy_only'),
+  enabled: z.boolean().default(true),
+  createdAt: nullableString,
+  updatedAt: nullableString,
+});
+
 export const familyExportSchema = z.object({
   format: z.string().optional(),
   version: z.number().int().optional(),
   scope: z.enum(['full', 'visible']).optional(),
   family: z
-    .object({ id: z.string().optional(), name: nullableString })
+    .object({ id: z.string().optional(), name: nullableString, timezone: nullableString })
     .partial()
     .optional(),
   members: z.array(memberSchema).default([]),
@@ -155,6 +169,7 @@ export const familyExportSchema = z.object({
   lists: z.array(listSchema).default([]),
   columns: z.array(columnSchema).default([]),
   tasks: z.array(taskSchema).default([]),
+  calendarFeeds: z.array(calendarFeedSchema).default([]),
 });
 
 export type FamilyExportInput = z.infer<typeof familyExportSchema>;
@@ -164,7 +179,7 @@ export interface FamilyExport {
   version: number;
   scope: 'full' | 'visible';
   exportedAt: string;
-  family: { id: string; name: string | null };
+  family: { id: string; name: string | null; timezone: string | null };
   counts: {
     members: number;
     templates: number;
@@ -173,6 +188,7 @@ export interface FamilyExport {
     columns: number;
     tasks: number;
     subtasks: number;
+    calendarFeeds: number;
   };
   members: Array<Record<string, unknown>>;
   templates: Array<Record<string, unknown>>;
@@ -180,6 +196,7 @@ export interface FamilyExport {
   lists: Array<Record<string, unknown>>;
   columns: Array<Record<string, unknown>>;
   tasks: Array<Record<string, unknown>>;
+  calendarFeeds: Array<Record<string, unknown>>;
 }
 
 export interface ExportFamilyOptions {
@@ -220,8 +237,12 @@ export async function buildFamilyExport(
     ? 'SELECT * FROM templates ORDER BY position, id'
     : "SELECT * FROM templates WHERE (visibility = 'family' OR owner_user_id = ?) ORDER BY position, id";
   const args = options.includePrivate ? [] : [userId];
+  const feedSql = options.includePrivate
+    ? 'SELECT * FROM calendar_feeds ORDER BY id'
+    : "SELECT * FROM calendar_feeds WHERE (share_mode IN ('busy_only', 'family') OR owner_user_id = ?) ORDER BY id";
+  const feedArgs = options.includePrivate ? [] : [userId];
 
-  const [projectRes, listRes, taskRes, memberRes, templateRes] = await Promise.all([
+  const [projectRes, listRes, taskRes, memberRes, templateRes, feedRes, householdRes] = await Promise.all([
     db.execute({ sql: projectSql, args }),
     db.execute({ sql: listSql, args }),
     db.execute({ sql: taskSql, args }),
@@ -231,6 +252,11 @@ export async function buildFamilyExport(
       args: [NAMESPACE_HOUSEHOLD_ID],
     }),
     db.execute({ sql: templateSql, args }),
+    db.execute({ sql: feedSql, args: feedArgs }),
+    db.execute({
+      sql: 'SELECT timezone FROM households WHERE id = ? LIMIT 1',
+      args: [NAMESPACE_HOUSEHOLD_ID],
+    }),
   ]);
 
   const projects = projectRes.rows.map((r) => projectShape(r));
@@ -300,12 +326,28 @@ export async function buildFamilyExport(
     updatedAt: row.updated_at ?? null,
   }));
 
+  // The feed URL is a bearer secret: include it only on feeds this caller owns.
+  const calendarFeeds = (feedRes.rows as any[]).map((row) => ({
+    id: Number(row.id),
+    ownerUserId: row.owner_user_id,
+    name: row.name,
+    url: String(row.owner_user_id) === userId ? row.url : null,
+    color: row.color ?? null,
+    shareMode: row.share_mode,
+    enabled: Number(row.enabled) === 1,
+    createdAt: row.created_at ?? null,
+    updatedAt: row.updated_at ?? null,
+  }));
+
+  const timezoneRaw = (householdRes.rows[0] as any)?.timezone;
+  const timezone = typeof timezoneRaw === 'string' && timezoneRaw ? timezoneRaw : 'UTC';
+
   return {
     format: FAMILY_EXPORT_FORMAT,
     version: FAMILY_EXPORT_VERSION,
     scope: options.includePrivate ? 'full' : 'visible',
     exportedAt: now.toISOString(),
-    family: { id: options.familyId, name: options.familyName ?? null },
+    family: { id: options.familyId, name: options.familyName ?? null, timezone },
     counts: {
       members: members.length,
       templates: templates.length,
@@ -314,6 +356,7 @@ export async function buildFamilyExport(
       columns: columns.length,
       tasks: shapedTasks.length,
       subtasks,
+      calendarFeeds: calendarFeeds.length,
     },
     members,
     templates,
@@ -321,6 +364,7 @@ export async function buildFamilyExport(
     lists,
     columns,
     tasks: shapedTasks,
+    calendarFeeds,
   };
 }
 
@@ -332,6 +376,7 @@ export interface RestoreFamilyResult {
   columns: number;
   tasks: number;
   subtasks: number;
+  calendarFeeds: number;
 }
 
 function idOrNull(value: number | null | undefined): number | null {
@@ -369,12 +414,25 @@ export async function restoreFamily(
     // Templates are parented by nobody, but lists/projects reference them, so
     // they must go after those children are gone.
     await tx.execute({ sql: 'DELETE FROM templates' });
+    // Cached calendar occurrences are rebuilt by sync; tokens live in the
+    // registry and are never exported. Feeds are re-inserted below.
+    await tx.execute({ sql: 'DELETE FROM calendar_events' });
+    await tx.execute({ sql: 'DELETE FROM calendar_feeds' });
     await tx.execute({ sql: 'DELETE FROM family_members' });
 
     const projectIds = new Set(payload.projects.map((p) => p.id));
     const listIds = new Set(payload.lists.map((l) => l.id));
     const columnIds = new Set(payload.columns.map((c) => c.id));
     const templateIds = new Set(payload.templates.map((t) => t.id));
+
+    // ── Household timezone ────────────────────────────────────────────────
+    const restoredTimezone = payload.family?.timezone;
+    if (typeof restoredTimezone === 'string' && restoredTimezone) {
+      await tx.execute({
+        sql: 'UPDATE households SET timezone = ?, updated_at = ? WHERE id = ?',
+        args: [restoredTimezone, now, NAMESPACE_HOUSEHOLD_ID],
+      });
+    }
 
     // ── Members ───────────────────────────────────────────────────────────
     for (const m of payload.members) {
@@ -540,6 +598,31 @@ export async function restoreFamily(
       }
     }
 
+    // ── Calendar feeds ────────────────────────────────────────────────────
+    // Only feeds carrying a URL can be restored; a non-owner export stripped
+    // it, and a URL-less feed would be un-syncable.
+    let calendarFeedCount = 0;
+    for (const feed of payload.calendarFeeds) {
+      if (!feed.url) continue;
+      await tx.execute({
+        sql: `INSERT INTO calendar_feeds
+                (id, owner_user_id, name, url, color, share_mode, enabled, consecutive_errors, created_at, updated_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+        args: [
+          feed.id ?? null,
+          feed.ownerUserId ?? fallbackOwner,
+          feed.name,
+          feed.url,
+          feed.color ?? null,
+          feed.shareMode,
+          feed.enabled ? 1 : 0,
+          feed.createdAt ?? now,
+          feed.updatedAt ?? now,
+        ],
+      });
+      calendarFeedCount += 1;
+    }
+
     return {
       members: payload.members.length,
       templates: payload.templates.length,
@@ -548,6 +631,7 @@ export async function restoreFamily(
       columns: payload.columns.length,
       tasks: payload.tasks.length,
       subtasks: subtaskCount,
+      calendarFeeds: calendarFeedCount,
     };
   });
 }

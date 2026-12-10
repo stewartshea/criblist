@@ -14,12 +14,14 @@ import { seedSmtpFromEnv } from './mail';
 import { log } from './logger';
 import { onError, onNotFound, requestLogger } from './request-log';
 import { purgeAllFamilies } from './trash';
+import { calendarSyncIntervalMinutes, syncAllFamilies } from './calendar-sync';
 
 import { authRoutes } from './routes/auth';
 import { familyRoutes } from './routes/families';
 import { settingsRoutes } from './routes/settings';
 import { templateRoutes } from './routes/templates';
 import { workspaceRoutes } from './routes/workspace';
+import { publicCalendarRoutes, calendarRoutes } from './routes/calendars';
 import mcpRoutes from './routes/mcp';
 import { createMcpEndpoint } from './mcp/handler';
 import { setInternalFetch } from './mcp/caller';
@@ -55,6 +57,12 @@ app.route('/api/v1/mcp', mcpRoutes);
 app.route('/api/v1/settings', settingsRoutes);
 // Reusable List & Project templates (built-in gallery + custom templates).
 app.route('/api/v1/templates', templateRoutes);
+// Calendar sync: outbound ICS tokens, inbound feeds, the unified range, and the
+// household timezone. Mounted before the catch-all workspace group.
+app.route('/api/v1/calendars', calendarRoutes);
+// Public outbound ICS subscription — deliberately outside /api/v1: it
+// authenticates with a SHA-256-hashed `cl_cal_` token in the registry, not a JWT.
+app.route('/api/cal', publicCalendarRoutes);
 // workspaceRoutes owns /api/v1/bootstrap, /projects, /lists, /columns, /tasks,
 // /subtasks. Mounted last so the more specific groups above win.
 app.route('/api/v1', workspaceRoutes);
@@ -113,6 +121,14 @@ if (process.env.NODE_ENV !== 'test') {
       // a timer plus the purge on GET /trash is enough, with no scheduler.
       await purgeAllFamilies();
       setInterval(() => void purgeAllFamilies(), 6 * 60 * 60 * 1000).unref();
+
+      // Poll connected calendars on an interval (default 15 min, min 5, 0
+      // disables). A first pass runs now so a restart picks up changes quickly.
+      const calendarMinutes = calendarSyncIntervalMinutes();
+      if (calendarMinutes > 0) {
+        void syncAllFamilies();
+        setInterval(() => void syncAllFamilies(), calendarMinutes * 60 * 1000).unref();
+      }
     } catch (error) {
       log.error('registry database could not be opened — exiting', {
         event: 'boot_failed',

@@ -42,6 +42,7 @@ import {
 import { distinctLabels } from '$lib/format';
 import { fail, notify } from './feedback';
 import { uiActions } from './ui';
+import { resetCalendar } from './calendar';
 
 export interface AppState {
 	loaded: boolean;
@@ -821,4 +822,5 @@ export const appActions = {
 
 export function resetApp(): void {
 	appStore.set({ ...initialState });
+	resetCalendar();
 }

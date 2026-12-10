@@ -39,7 +39,8 @@ export type ActivityEntityType =
   | 'member'
   | 'invitation'
   | 'household'
-  | 'family';
+  | 'family'
+  | 'calendar';
 
 export type ActivityVisibility = 'private' | 'family';
 

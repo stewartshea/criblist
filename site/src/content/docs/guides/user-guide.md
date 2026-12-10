@@ -39,7 +39,7 @@ target:
 | **Shared** | The **Family Shared Space**: everything `family`. |
 
 On a desktop the same destinations live in the left sidebar, alongside the
-**Smart Views** below.
+**Smart Views** below and the shared **Calendar** view.
 
 ## Smart Views
 
@@ -126,7 +126,10 @@ None of it is a separate page, and there is no second modal to learn.
 - **Subtasks** — the checklist that drives the `2/5` pill and the progress bar.
   Add items, tick them off. (A task under a task is not supported; use a
   subtask.)
-- **Due date** — feeds **Upcoming** and the soonest-first ordering.
+- **Due date** — feeds **Upcoming** and the soonest-first ordering. The picker
+  also shows a compact family availability hint for the day you choose — an
+  at-a-glance "everyone is free", or who is busy — so you can schedule around the
+  household.
 - **Labels** — pick from the list's label set, or create one.
 - **Assignee** — any member of the household.
 - **My Day** — add or remove it from today's focus.
@@ -167,6 +170,24 @@ when none of them is quite right:
 
 Your choice is applied before the page renders, so there is no flash of the
 default palette on load.
+
+## Calendars
+
+CribList can pull the household's external calendars in and push due tasks back
+out, using standard ICS links — no OAuth setup and nothing to register with
+Google or Microsoft. Set a **household timezone**, connect an inbound `.ics` /
+`webcal://` feed (Google, Hotmail / Outlook.com, Apple iCloud, Nextcloud, school
+or sports schedules), and optionally generate a revocable link so CribList's due
+tasks appear in your own calendar.
+
+Each feed has a **share mode** — **Private**, **Busy only**, or **Family** — so a
+work calendar can contribute free/busy times without exposing its event titles.
+Your secret feed URL is encrypted at rest and never shown to other household
+members. The shared **Calendar** view (Month, Week, or Agenda) and the due-date
+picker's availability hints both read from these feeds, so you can find a free
+day and schedule a task on it in one place.
+
+See [Calendars →](./calendars/) for the step-by-step setup.
 
 ## Settings
 

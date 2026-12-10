@@ -133,6 +133,40 @@ export const REGISTRY_MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    // Outbound ICS calendar subscription tokens (`cl_cal_…`). Like the MCP
+    // tokens above, a calendar token is routing data: a presented
+    // `GET /api/cal/:token` must resolve to (family_id, user_id) *before* any
+    // family SQLCipher file is opened, so it lives in the registry rather than a
+    // family database.
+    //
+    // Only the SHA-256 hex digest is stored; the plaintext is returned once at
+    // creation and never persisted or logged. `scope` narrows which of the
+    // owner's tasks are exported, and `include_completed` chooses whether done
+    // tasks appear (prefixed with `✓`).
+    //
+    // `family_id` + `(family_id, user_id)` are indexed because listing is
+    // always per-user and resolution is by unique `token_hash`.
+    version: 4,
+    name: 'registry-calendar-tokens',
+    sql: `
+      CREATE TABLE IF NOT EXISTS calendar_tokens (
+        id                TEXT PRIMARY KEY,
+        family_id         TEXT NOT NULL REFERENCES families(family_id),
+        user_id           TEXT NOT NULL,
+        name              TEXT,
+        token_hash        TEXT NOT NULL UNIQUE,
+        token_prefix      TEXT NOT NULL,
+        scope             TEXT NOT NULL DEFAULT 'all' CHECK (scope IN ('all', 'family', 'assigned')),
+        include_completed INTEGER NOT NULL DEFAULT 0,
+        last_used_at      TEXT,
+        revoked_at        TEXT,
+        created_at        TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_calendar_tokens_family ON calendar_tokens(family_id);
+      CREATE INDEX IF NOT EXISTS idx_calendar_tokens_user ON calendar_tokens(family_id, user_id);
+    `,
+  },
 ];
 
 // ---------------------------------------------------------------------------
@@ -439,6 +473,69 @@ export const FAMILY_MIGRATIONS: Migration[] = [
           'ALTER TABLE projects ADD COLUMN source_template_id INTEGER REFERENCES templates(id) ON DELETE SET NULL',
         );
       }
+    },
+  },
+  {
+    // Calendar sync (Phase 1): the inbound external ICS subscriptions and their
+    // locally cached, expanded occurrences, plus the household timezone that
+    // all-day and timed bounds are rendered in.
+    //
+    // `calendar_feeds.url` is a bearer secret (anyone with it can read the
+    // feed), so it relies on the family file's SQLCipher encryption at rest and
+    // is only ever returned to `owner_user_id`. `share_mode` is the inner
+    // privacy boundary for the feed (private / busy_only / family), separate
+    // from the per-row `visibility` used by tasks.
+    //
+    // The guarded ALTER mirrors family migration v2: SQLite has no ADD COLUMN IF
+    // NOT EXISTS, so a file provisioned at v1 already carrying `households`
+    // columns must no-op rather than throw and block the open.
+    version: 6,
+    name: 'family-calendars',
+    run: (raw) => {
+      const householdColumns = raw.pragma('table_info(households)') as Array<{ name: string }>;
+      if (!householdColumns.some((c) => c.name === 'timezone')) {
+        raw.exec("ALTER TABLE households ADD COLUMN timezone TEXT NOT NULL DEFAULT 'UTC'");
+      }
+
+      raw.exec(`
+        CREATE TABLE IF NOT EXISTS calendar_feeds (
+          id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+          owner_user_id      TEXT NOT NULL,
+          name               TEXT NOT NULL,
+          url                TEXT NOT NULL,
+          color              TEXT,
+          share_mode         TEXT NOT NULL DEFAULT 'busy_only'
+                             CHECK (share_mode IN ('private', 'busy_only', 'family')),
+          enabled            INTEGER NOT NULL DEFAULT 1,
+          etag               TEXT,
+          last_modified      TEXT,
+          last_synced_at     TEXT,
+          last_error         TEXT,
+          consecutive_errors INTEGER NOT NULL DEFAULT 0,
+          created_at         TEXT NOT NULL,
+          updated_at         TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_calendar_feeds_owner ON calendar_feeds(owner_user_id);
+        CREATE INDEX IF NOT EXISTS idx_calendar_feeds_share ON calendar_feeds(share_mode, owner_user_id);
+
+        CREATE TABLE IF NOT EXISTS calendar_events (
+          id          INTEGER PRIMARY KEY AUTOINCREMENT,
+          feed_id     INTEGER NOT NULL REFERENCES calendar_feeds(id) ON DELETE CASCADE,
+          uid         TEXT NOT NULL,
+          title       TEXT NOT NULL,
+          location    TEXT,
+          description TEXT,
+          starts_at   TEXT NOT NULL,
+          ends_at     TEXT NOT NULL,
+          start_date  TEXT NOT NULL,
+          end_date    TEXT NOT NULL,
+          all_day     INTEGER NOT NULL DEFAULT 0,
+          status      TEXT NOT NULL DEFAULT 'confirmed',
+          busy        INTEGER NOT NULL DEFAULT 1
+        );
+        CREATE INDEX IF NOT EXISTS idx_calendar_events_feed ON calendar_events(feed_id);
+        CREATE INDEX IF NOT EXISTS idx_calendar_events_dates ON calendar_events(start_date, end_date);
+      `);
     },
   },
 ];

@@ -16,6 +16,11 @@ import type {
 	ActivityEntityType,
 	ActivityPage,
 	ArchivedItem,
+	CalendarFeedView,
+	CalendarRangeResponse,
+	CalendarShareMode,
+	CalendarTokenScope,
+	CalendarTokenSummary,
 	Column,
 	Container,
 	ContainerKind,
@@ -329,6 +334,98 @@ export const activityAPI = {
 		if (query.actor) params.actor = query.actor;
 		return api.get<ActivityPage>('/activity', { params }).then((r) => r.data);
 	}
+};
+
+// ---------------------------------------------------------------------------
+// Calendar sync — inbound ICS feeds, outbound subscription tokens, and the
+// unified calendar range (see api/src/routes/calendars.ts)
+// ---------------------------------------------------------------------------
+
+export interface CalendarTokenCreate {
+	name?: string;
+	scope?: CalendarTokenScope;
+	includeCompleted?: boolean;
+}
+
+export interface CalendarTokenCreateResult {
+	/** The one-time plaintext token (never recoverable afterwards). */
+	token: string;
+	/** The absolute ICS subscription URL derived from the token. */
+	feedUrl: string;
+	calendarToken: CalendarTokenSummary;
+}
+
+export interface CalendarFeedCreate {
+	name: string;
+	url: string;
+	color?: string | null;
+	shareMode?: CalendarShareMode;
+}
+
+export interface CalendarFeedUpdate {
+	name?: string;
+	url?: string;
+	color?: string | null;
+	shareMode?: CalendarShareMode;
+	enabled?: boolean;
+}
+
+/** The result of one feed sync: how many events landed, or why it failed. */
+export interface CalendarSyncResult {
+	ok: boolean;
+	/** True when the sync is still running in the background (won't block the request). */
+	pending?: boolean;
+	eventCount: number;
+	error: string | null;
+}
+
+export interface CalendarFeedCreateResult {
+	feed: CalendarFeedView;
+	sync: CalendarSyncResult;
+}
+
+export interface CalendarFeedUpdateResult {
+	feed: CalendarFeedView;
+	/** Present only when the update changed the URL and triggered a re-sync. */
+	sync?: CalendarSyncResult;
+}
+
+export interface CalendarFeedSyncResult {
+	feed: CalendarFeedView;
+	sync: CalendarSyncResult;
+}
+
+export interface CalendarSyncAllResult {
+	synced: number;
+	results: Array<{ id: number; ok: boolean; pending?: boolean; eventCount: number; error: string | null }>;
+}
+
+export const calendarsAPI = {
+	listTokens: () =>
+		api.get<{ tokens: CalendarTokenSummary[] }>('/calendars/tokens').then((r) => r.data.tokens),
+	createToken: (body: CalendarTokenCreate = {}) =>
+		api.post<CalendarTokenCreateResult>('/calendars/tokens', body).then((r) => r.data),
+	revokeToken: (id: string) =>
+		api.delete<{ message: string }>(`/calendars/tokens/${encodeURIComponent(id)}`).then((r) => r.data),
+	feeds: () =>
+		api
+			.get<{ feeds: CalendarFeedView[]; timezone: string }>('/calendars/feeds')
+			.then((r) => r.data),
+	createFeed: (body: CalendarFeedCreate) =>
+		api.post<CalendarFeedCreateResult>('/calendars/feeds', body).then((r) => r.data),
+	updateFeed: (id: number, body: CalendarFeedUpdate) =>
+		api.patch<CalendarFeedUpdateResult>(`/calendars/feeds/${id}`, body).then((r) => r.data),
+	removeFeed: (id: number) =>
+		api.delete<{ message: string }>(`/calendars/feeds/${id}`).then((r) => r.data),
+	syncFeed: (id: number) =>
+		api.post<CalendarFeedSyncResult>(`/calendars/feeds/${id}/sync`).then((r) => r.data),
+	syncAll: () => api.post<CalendarSyncAllResult>('/calendars/sync').then((r) => r.data),
+	events: (from: string, to: string) =>
+		api
+			.get<CalendarRangeResponse>('/calendars/events', { params: { from, to } })
+			.then((r) => r.data),
+	setTimezone: (timezone: string) =>
+		api.patch<{ timezone: string }>('/calendars/settings', { timezone }).then((r) => r.data)
 };
 
 // ---------------------------------------------------------------------------
