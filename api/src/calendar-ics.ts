@@ -188,6 +188,19 @@ export function parseIcsEvents(icsText: string, options: ParseIcsOptions = {}): 
 
   if (!icsText || !icsText.trim()) return [];
 
+  // A wrong link is the most common setup mistake: an HTML page (a calendar's
+  // share/embed URL, or a login screen) instead of the ICS/iCal address. Say so
+  // specifically rather than failing later with an opaque parse error.
+  const head = icsText.slice(0, 1024).trimStart().toLowerCase();
+  if (head.startsWith('<!doctype html') || head.startsWith('<html') || head.includes('<head>')) {
+    throw new IcsParseError(
+      "That link opens a web page, not an ICS calendar — use the calendar's ICS / iCal address instead",
+    );
+  }
+  if (!/BEGIN:VCALENDAR/i.test(icsText)) {
+    throw new IcsParseError('That link is not an ICS calendar feed — check that you copied the full iCal URL');
+  }
+
   let root: ICAL.Component;
   try {
     root = new ICAL.Component(ICAL.parse(icsText));
@@ -228,6 +241,12 @@ export function parseIcsEvents(icsText: string, options: ParseIcsOptions = {}): 
       if (componentStatus(vevent) === 'CANCELLED') continue;
 
       if (!event.isRecurring()) {
+        // A one-off event still has to fall in the rolling window, exactly like
+        // an expanded recurrence. Without this the cache keeps the feed's entire
+        // history and future, bloating the encrypted DB and slowing every sync.
+        const startMs = event.startDate.toJSDate().getTime();
+        const endMs = event.endDate.toJSDate().getTime();
+        if (endMs < windowStart.getTime() || startMs > windowEnd.getTime()) continue;
         out.push(
           occurrenceFrom({
             uid: event.uid,

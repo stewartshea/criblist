@@ -6,7 +6,7 @@
 	import { appStore, loadApp, resetApp } from '$lib/stores/app';
 	import { calendarActions } from '$lib/stores/calendar';
 	import { authActions } from '$lib/stores/auth';
-	import { notify, fail } from '$lib/stores/feedback';
+	import { notify, warn, fail } from '$lib/stores/feedback';
 	import ThemePicker from '$lib/components/ThemePicker.svelte';
 	import AdminPanel from '$lib/components/AdminPanel.svelte';
 	import { Copy, LogOut, RefreshCw, Mail, UserPlus, Check, KeyRound, Trash2, Shield, DatabaseBackup, Upload, CalendarDays, Plus, Link2 } from 'lucide-svelte';
@@ -212,7 +212,11 @@
 					`Connected “${res.feed.name}” — ${res.sync.eventCount} event${res.sync.eventCount === 1 ? '' : 's'} synced.`
 				);
 			} else {
-				fail(res.sync?.error || 'Connected, but the first sync failed.');
+				// The feed WAS created; only its first fetch/parse failed. Say so
+				// plainly and point at the retry, rather than reading as a failed add.
+				warn(
+					`Added “${res.feed.name}”, but its first sync failed${res.sync?.error ? `: ${res.sync.error}` : ''}. CribList will retry automatically, or press “Sync now” on the calendar.`
+				);
 			}
 		} catch (err) {
 			fail(calError(err, 'Could not add that calendar.'));

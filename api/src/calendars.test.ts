@@ -20,7 +20,7 @@ import {
   setCalendarFetchForTests,
   validateCalendarUrl,
 } from './calendar-fetch';
-import { parseIcsEvents, serializeTasksToIcs } from './calendar-ics';
+import { IcsParseError, parseIcsEvents, serializeTasksToIcs } from './calendar-ics';
 import { syncAllFamilies } from './calendar-sync';
 import ICAL from 'ical.js';
 
@@ -100,22 +100,36 @@ afterAll(() => setCalendarFetchForTests(null));
 // ---------------------------------------------------------------------------
 // Fixtures
 // ---------------------------------------------------------------------------
+const DAY_MS = 86_400_000;
+
+/**
+ * A YYYYMMDD stamp `offsetDays` from now. The fixture dates are relative to the
+ * current day so the events always fall inside the parser's rolling window
+ * (`now - 30d .. now + 180d`); a hard-coded date would silently fall out of the
+ * window as the suite ages.
+ */
+function icsDate(offsetDays: number): string {
+  const d = new Date(Date.now() + offsetDays * DAY_MS);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}`;
+}
+
 const SYNC_ICS = [
   'BEGIN:VCALENDAR',
   'VERSION:2.0',
   'PRODID:-//Test//EN',
   'BEGIN:VEVENT',
   'UID:sync-1',
-  'DTSTAMP:20260101T000000Z',
-  'DTSTART:20260610T140000Z',
-  'DTEND:20260610T150000Z',
+  `DTSTAMP:${icsDate(0)}T000000Z`,
+  `DTSTART:${icsDate(3)}T140000Z`,
+  `DTEND:${icsDate(3)}T150000Z`,
   'SUMMARY:Team Sync',
   'END:VEVENT',
   'BEGIN:VEVENT',
   'UID:sync-2',
-  'DTSTAMP:20260101T000000Z',
-  'DTSTART;VALUE=DATE:20260611',
-  'DTEND;VALUE=DATE:20260612',
+  `DTSTAMP:${icsDate(0)}T000000Z`,
+  `DTSTART;VALUE=DATE:${icsDate(4)}`,
+  `DTEND;VALUE=DATE:${icsDate(5)}`,
   'SUMMARY:All Day',
   'END:VEVENT',
   'END:VCALENDAR',
@@ -573,6 +587,17 @@ describe('calendar sync backend', () => {
         }),
       ).rejects.toMatchObject({ code: 'timeout' });
     });
+
+    it('turns common HTTP statuses into actionable messages', async () => {
+      const get = (status: number) =>
+        fetchCalendarFeed('https://cal.example.com/x.ics', {
+          fetchImpl: async () => new Response(null, { status }),
+          dnsLookup: publicDns,
+        });
+      await expect(get(403)).rejects.toThrow(/shared publicly/i);
+      await expect(get(404)).rejects.toThrow(/not found/i);
+      await expect(get(500)).rejects.toThrow(/problem/i);
+    });
   });
 
   // ── Inbound parsing ───────────────────────────────────────────────────────
@@ -764,6 +789,57 @@ describe('calendar sync backend', () => {
         { timezone: 'UTC', now, maxEvents: 3 },
       );
       expect(events).toHaveLength(3);
+    });
+
+    it('drops a one-off event outside the rolling window but keeps one inside', () => {
+      const events = parseIcsEvents(
+        ics([
+          'BEGIN:VCALENDAR',
+          'VERSION:2.0',
+          'BEGIN:VEVENT',
+          'UID:past-1',
+          'DTSTAMP:20260101T000000Z',
+          'DTSTART:20200101T140000Z',
+          'DTEND:20200101T150000Z',
+          'SUMMARY:Ancient History',
+          'END:VEVENT',
+          'BEGIN:VEVENT',
+          'UID:far-1',
+          'DTSTAMP:20260101T000000Z',
+          'DTSTART:20350101T140000Z',
+          'DTEND:20350101T150000Z',
+          'SUMMARY:Far Future',
+          'END:VEVENT',
+          'BEGIN:VEVENT',
+          'UID:in-1',
+          'DTSTAMP:20260101T000000Z',
+          'DTSTART:20260610T140000Z',
+          'DTEND:20260610T150000Z',
+          'SUMMARY:Today-ish',
+          'END:VEVENT',
+          'END:VCALENDAR',
+        ]),
+        { timezone: 'UTC', now },
+      );
+      expect(events.map((e) => e.uid)).toEqual(['in-1']);
+    });
+
+    it('rejects an HTML page with a specific message', () => {
+      expect(() =>
+        parseIcsEvents('<!doctype html><html><head><title>Calendar</title></head></html>', {
+          timezone: 'UTC',
+          now,
+        }),
+      ).toThrow(IcsParseError);
+      expect(() =>
+        parseIcsEvents('<!doctype html><html></html>', { timezone: 'UTC', now }),
+      ).toThrow(/web page/);
+    });
+
+    it('rejects a non-ICS body with a specific message', () => {
+      expect(() => parseIcsEvents('hello, not a calendar', { timezone: 'UTC', now })).toThrow(
+        /not an ICS calendar feed/,
+      );
     });
   });
 

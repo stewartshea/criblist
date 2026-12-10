@@ -274,6 +274,30 @@ async function readBodyCapped(res: Response, maxBytes: number): Promise<string> 
 }
 
 /**
+ * Turn an HTTP status into an actionable, provider-agnostic message. The raw
+ * status alone ("HTTP 404") leaves a user with no idea whether the link is
+ * wrong, unshared, or temporarily broken.
+ */
+function httpStatusMessage(status: number): string {
+  if (status === 401 || status === 403) {
+    return "That calendar isn't shared publicly — publish it, or use the calendar's secret ICS / iCal link";
+  }
+  if (status === 404) {
+    return 'The calendar link was not found (HTTP 404) — it may have been unpublished, or the URL is incomplete';
+  }
+  if (status === 410) {
+    return 'This published calendar link is no longer available (HTTP 410)';
+  }
+  if (status === 429) {
+    return 'The calendar server is rate-limiting CribList (HTTP 429); it will retry automatically';
+  }
+  if (status >= 500) {
+    return `The calendar server had a problem (HTTP ${status}); CribList will retry automatically`;
+  }
+  return `The calendar server returned HTTP ${status}`;
+}
+
+/**
  * Fetch a calendar, following at most `maxRedirects` hops and re-validating the
  * scheme and DNS/IP on every hop. A 304 is returned as `notModified` with no
  * body so the caller can keep its cached rows.
@@ -349,7 +373,7 @@ export async function fetchCalendarFeed(
 
       if (res.status < 200 || res.status >= 300) {
         throw new CalendarFetchError(
-          `The calendar server returned HTTP ${res.status}`,
+          httpStatusMessage(res.status),
           'http_error',
           res.status,
         );
