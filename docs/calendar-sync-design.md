@@ -222,7 +222,7 @@ All mutating bodies are validated with Zod (`@hono/zod-validator`), parameterize
   - `DELETE /api/v1/calendars/tokens/:id` → `200 { message }`
 - **Inbound external calendar feeds:**
   - `GET /api/v1/calendars/feeds` → `{ feeds: CalendarFeedView[], timezone: string }`
-  - `POST /api/v1/calendars/feeds` `{ name, url, color?, shareMode? }` → validates URL (SSRF check), creates row, runs initial sync, returns `201 { feed, sync: { ok, eventCount, error } }`
+  - `POST /api/v1/calendars/feeds` `{ name, url, color?, shareMode? }` → validates URL (SSRF check), creates the row, then runs the first sync with a short **budget** (default 3 s, `CALENDAR_INITIAL_SYNC_BUDGET_MS`). It returns `201 { feed, sync: { ok, pending, eventCount, error } }`: if the sync settles inside the budget, `sync` carries the real result; if not, `pending: true` is returned and the sync keeps running in the background. The response therefore never blocks past the client timeout (~15 s) on a slow or large feed — the client polls the feed row for the outcome. `POST /feeds/:id/sync` and `POST /sync` use the same bounded shape.
   - `PATCH /api/v1/calendars/feeds/:id` `{ name?, url?, color?, shareMode?, enabled? }` (owner-only; if `url` changes, clears `etag`/`last_modified` and re-syncs)
   - `DELETE /api/v1/calendars/feeds/:id` (owner-only; cascades `calendar_events`)
   - `POST /api/v1/calendars/feeds/:id/sync` (any caller who can see the feed; rate-limited to 1 manual sync per 15s per feed)

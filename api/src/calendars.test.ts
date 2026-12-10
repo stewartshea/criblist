@@ -146,6 +146,7 @@ function ics(lines: string[]): string {
 const A = {} as Account;
 const B = {} as Account;
 const C = {} as Account;
+const D = {} as Account;
 const created: Record<string, any> = {};
 
 async function seedFeed(
@@ -240,6 +241,13 @@ describe('calendar sync backend', () => {
     C.token = regC.body.token;
     C.userId = regC.body.user.id;
     C.familyId = (await req('GET', '/api/v1/auth/me', { token: C.token })).body.family.id;
+
+    // A fourth account with its own family, so the slow-fetch test does not
+    // disturb the feed sets the privacy/export tests assert on.
+    const regD = await register('cal-slow@example.com', 'Dana', 'Slow');
+    D.token = regD.body.token;
+    D.userId = regD.body.user.id;
+    D.familyId = (await req('GET', '/api/v1/auth/me', { token: D.token })).body.family.id;
 
     const list = await req('POST', '/api/v1/lists', {
       token: A.token,
@@ -956,6 +964,40 @@ describe('calendar sync backend', () => {
       expect(Number(feed.consecutive_errors)).toBe(1);
       // The stored URL is untouched even though the error is recorded.
       expect(feed.url).toBe('https://cal.example.com/work.ics');
+    });
+
+    it('returns a pending sync without blocking on a slow first fetch', async () => {
+      const prev = process.env.CALENDAR_INITIAL_SYNC_BUDGET_MS;
+      process.env.CALENDAR_INITIAL_SYNC_BUDGET_MS = '20';
+      try {
+        fetchHandler = async () =>
+          new Promise<Response>((resolve) =>
+            setTimeout(() => resolve(new Response(SYNC_ICS, { status: 200 })), 150),
+          );
+        const started = Date.now();
+        const res = await req('POST', '/api/v1/calendars/feeds', {
+          token: D.token,
+          body: { name: 'Slow', url: 'https://cal.example.com/slow.ics' },
+        });
+        expect(res.status).toBe(201);
+        expect(res.body.sync.pending).toBe(true);
+        expect(res.body.sync.ok).toBe(false);
+        expect(res.body.feed).toBeTruthy();
+        // The response returned well before the slow fetch completed.
+        expect(Date.now() - started).toBeLessThan(150);
+
+        // The background sync still finishes and caches its events.
+        const db = getFamilyClient(D.familyId);
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        const rows = await db.execute({
+          sql: 'SELECT COUNT(*) AS n FROM calendar_events WHERE feed_id = ?',
+          args: [res.body.feed.id],
+        });
+        expect(Number((rows.rows[0] as any).n)).toBe(2);
+      } finally {
+        if (prev === undefined) delete process.env.CALENDAR_INITIAL_SYNC_BUDGET_MS;
+        else process.env.CALENDAR_INITIAL_SYNC_BUDGET_MS = prev;
+      }
     });
 
     it('enforces the per-user feed cap', async () => {

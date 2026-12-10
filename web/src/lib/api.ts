@@ -373,6 +373,8 @@ export interface CalendarFeedUpdate {
 /** The result of one feed sync: how many events landed, or why it failed. */
 export interface CalendarSyncResult {
 	ok: boolean;
+	/** True when the sync is still running in the background (won't block the request). */
+	pending?: boolean;
 	eventCount: number;
 	error: string | null;
 }
@@ -395,7 +397,7 @@ export interface CalendarFeedSyncResult {
 
 export interface CalendarSyncAllResult {
 	synced: number;
-	results: Array<{ id: number; ok: boolean; eventCount: number; error: string | null }>;
+	results: Array<{ id: number; ok: boolean; pending?: boolean; eventCount: number; error: string | null }>;
 }
 
 export const calendarsAPI = {

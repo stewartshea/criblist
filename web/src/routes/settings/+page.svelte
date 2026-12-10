@@ -207,21 +207,55 @@
 			feedShareMode = 'busy_only';
 			await loadCalendars();
 			void calendarActions.refresh();
-			if (res.sync?.ok) {
+			const sync = res.sync;
+			if (sync?.pending) {
+				// The calendar was added; its first fetch is still running on the
+				// server, so report it now and follow up when the sync settles.
+				notify(`Added “${res.feed.name}” — syncing…`);
+				void reportFeedSync(res.feed.id, res.feed.name);
+			} else if (sync?.ok) {
 				notify(
-					`Connected “${res.feed.name}” — ${res.sync.eventCount} event${res.sync.eventCount === 1 ? '' : 's'} synced.`
+					`Connected “${res.feed.name}” — ${sync.eventCount} event${sync.eventCount === 1 ? '' : 's'} synced.`
 				);
 			} else {
 				// The feed WAS created; only its first fetch/parse failed. Say so
 				// plainly and point at the retry, rather than reading as a failed add.
 				warn(
-					`Added “${res.feed.name}”, but its first sync failed${res.sync?.error ? `: ${res.sync.error}` : ''}. CribList will retry automatically, or press “Sync now” on the calendar.`
+					`Added “${res.feed.name}”, but its first sync failed${sync?.error ? `: ${sync.error}` : ''}. CribList will retry automatically, or press “Sync now” on the calendar.`
 				);
 			}
 		} catch (err) {
 			fail(calError(err, 'Could not add that calendar.'));
 		} finally {
 			addingFeed = false;
+		}
+	}
+
+	/**
+	 * Follow up on a feed whose first sync is running in the background: poll a
+	 * bounded number of times and report the eventual outcome as a toast. The
+	 * feed row itself always reflects the live state.
+	 */
+	async function reportFeedSync(feedId: number, name: string) {
+		for (let attempt = 0; attempt < 8; attempt++) {
+			await new Promise((resolve) => setTimeout(resolve, 2500));
+			try {
+				const { feeds } = await calendarsAPI.feeds();
+				calendarFeeds = feeds;
+				const feed = feeds.find((f) => f.id === feedId);
+				if (!feed) return;
+				if (feed.lastError) {
+					warn(`“${name}” couldn't sync: ${feed.lastError}`);
+					return;
+				}
+				if (feed.lastSyncedAt) {
+					void calendarActions.refresh();
+					notify(`“${name}” is up to date.`);
+					return;
+				}
+			} catch {
+				return;
+			}
 		}
 	}
 
@@ -244,8 +278,14 @@
 			const res = await calendarsAPI.syncFeed(id);
 			await loadCalendars();
 			void calendarActions.refresh();
-			if (res.sync.error) fail(res.sync.error);
-			else notify(`Synced — ${res.sync.eventCount} event${res.sync.eventCount === 1 ? '' : 's'}.`);
+			if (res.sync.pending) {
+				notify(`Syncing “${res.feed.name}”…`);
+				void reportFeedSync(res.feed.id, res.feed.name);
+			} else if (res.sync.error) {
+				fail(res.sync.error);
+			} else {
+				notify(`Synced — ${res.sync.eventCount} event${res.sync.eventCount === 1 ? '' : 's'}.`);
+			}
 		} catch (err) {
 			fail(calError(err, 'Could not sync that calendar.'));
 		} finally {

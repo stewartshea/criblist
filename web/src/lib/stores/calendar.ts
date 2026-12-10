@@ -178,10 +178,15 @@ export const calendarActions = {
 			const res = await calendarsAPI.syncAll();
 			await calendarActions.refresh();
 			void calendarActions.loadFeeds(true);
-			const failed = res.results.filter((r) => !r.ok).length;
+			const failed = res.results.filter((r) => !r.ok && !r.pending).length;
+			const pending = res.results.filter((r) => r.pending).length;
 			if (failed > 0) {
 				fail(
 					`Synced ${res.synced} calendar${res.synced === 1 ? '' : 's'}; ${failed} reported an error.`
+				);
+			} else if (pending > 0) {
+				notify(
+					`Synced ${res.synced} calendar${res.synced === 1 ? '' : 's'} — ${pending} still running.`
 				);
 			} else {
 				notify(
@@ -207,7 +212,8 @@ export const calendarActions = {
 			const res = await calendarsAPI.syncFeed(id);
 			await calendarActions.refresh();
 			void calendarActions.loadFeeds(true);
-			if (res.sync.error) fail(res.sync.error);
+			if (res.sync.pending) notify('Syncing…');
+			else if (res.sync.error) fail(res.sync.error);
 			else notify(`Synced — ${res.sync.eventCount} event${res.sync.eventCount === 1 ? '' : 's'}.`);
 			return res.sync;
 		} catch (err) {

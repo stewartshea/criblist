@@ -32,10 +32,11 @@ import {
   MAX_EVENT_RANGE_DAYS,
   MAX_FEEDS_PER_USER,
   getHouseholdTimezone,
+  initialFeedSync,
   listVisibleFeeds,
   queryCalendarRange,
   setHouseholdTimezone,
-  syncFeed,
+  type InitialSyncOutcome,
 } from '../calendar-sync';
 
 const SHARE_MODE = z.enum(['private', 'busy_only', 'family']);
@@ -162,9 +163,30 @@ function daysBetween(from: string, to: string): number {
   return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
 }
 
-async function feedCount(db: SqliteFacade, userId: string): Promise<number> {
-  const res = await db.execute({ sql: 'SELECT COUNT(*) AS n FROM calendar_feeds WHERE owner_user_id = ?', args: [userId] });
-  return Number((res.rows[0] as { n?: unknown } | undefined)?.n ?? 0);
+function feedCount(db: SqliteFacade, userId: string): Promise<number> {
+  return db
+    .execute({ sql: 'SELECT COUNT(*) AS n FROM calendar_feeds WHERE owner_user_id = ?', args: [userId] })
+    .then((res) => Number((res.rows[0] as { n?: unknown } | undefined)?.n ?? 0));
+}
+
+/**
+ * The wire shape every sync-bearing response uses. `pending` means the sync is
+ * still running in the background (the request returned before the client
+ * timeout) — neither success nor failure yet.
+ */
+function syncShape(outcome: InitialSyncOutcome): {
+  ok: boolean;
+  pending: boolean;
+  eventCount: number;
+  error: string | null;
+} {
+  if (outcome.pending) return { ok: false, pending: true, eventCount: 0, error: null };
+  return {
+    ok: outcome.result?.ok ?? false,
+    pending: false,
+    eventCount: outcome.result?.eventCount ?? 0,
+    error: outcome.result?.ok ? null : outcome.result?.error ?? 'Sync failed',
+  };
 }
 
 // ── Outbound tokens ─────────────────────────────────────────────────────────
@@ -275,17 +297,13 @@ calendarRoutes.post(
       metadata: { name: body.name, shareMode },
     });
 
-    const sync = await syncFeed(db, feedId);
+    // A slow or very large feed must never hold the response past the client
+    // timeout (axios aborts at 15s), which would make a created feed look like
+    // a failed add. Wait briefly; if the sync is still running, let it finish
+    // in the background and report it as pending so the client can poll the row.
+    const outcome = await initialFeedSync(db, Number(feedId));
     const feed = (await listVisibleFeeds(db, userId)).find((f) => f.id === feedId) ?? null;
-    return c.json(
-      {
-        feed,
-        sync: sync
-          ? { ok: sync.ok, eventCount: sync.eventCount, error: sync.error }
-          : { ok: false, eventCount: 0, error: 'Sync failed' },
-      },
-      201,
-    );
+    return c.json({ feed, sync: syncShape(outcome) }, 201);
   },
 );
 
@@ -362,10 +380,9 @@ calendarRoutes.patch(
       metadata: { name: body.name ?? String(existing.name), shareMode },
     });
 
-    let sync: { ok: boolean; eventCount: number; error: string | null } | undefined;
+    let sync: ReturnType<typeof syncShape> | undefined;
     if (urlChanged) {
-      const result = await syncFeed(db, feedId);
-      sync = { ok: result?.ok ?? false, eventCount: result?.eventCount ?? 0, error: result?.error ?? null };
+      sync = syncShape(await initialFeedSync(db, feedId));
     }
 
     const feed = (await listVisibleFeeds(db, userId)).find((f) => f.id === feedId) ?? null;
@@ -411,28 +428,22 @@ calendarRoutes.post('/feeds/:id{[0-9]+}/sync', async (c) => {
     return c.json({ error: 'Please wait a moment before syncing this calendar again' }, 429);
   }
 
-  const result = await syncFeed(db, feedId);
+  const result = await initialFeedSync(db, feedId);
   const fresh = (await listVisibleFeeds(db, userId)).find((f) => f.id === feedId) ?? feed;
-  return c.json({
-    feed: fresh,
-    sync: { ok: result?.ok ?? false, eventCount: result?.eventCount ?? 0, error: result?.error ?? null },
-  });
+  return c.json({ feed: fresh, sync: syncShape(result) });
 });
 
 calendarRoutes.post('/sync', async (c) => {
   const db = c.get('db');
   const userId = c.get('userId');
   const feeds = (await listVisibleFeeds(db, userId)).filter((f) => f.enabled);
-  const results: Array<{ id: number; ok: boolean; eventCount: number; error: string | null }> = [];
-  for (const feed of feeds) {
-    const result = await syncFeed(db, feed.id);
-    results.push({
-      id: feed.id,
-      ok: result?.ok ?? false,
-      eventCount: result?.eventCount ?? 0,
-      error: result?.error ?? null,
-    });
-  }
+  // Start every sync at once and let them share the same short budget, so the
+  // response cannot be held past the client timeout by one slow calendar.
+  const outcomes = await Promise.all(feeds.map((feed) => initialFeedSync(db, feed.id)));
+  const results = feeds.map((feed, i) => {
+    const shape = syncShape(outcomes[i]!);
+    return { id: feed.id, ok: shape.ok, pending: shape.pending, eventCount: shape.eventCount, error: shape.error };
+  });
   return c.json({ synced: results.length, results });
 });
 

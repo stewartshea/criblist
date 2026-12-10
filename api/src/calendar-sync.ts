@@ -162,8 +162,27 @@ function safeHostname(url: string): string {
  * success `etag`/`last_modified` are stored and the error counters reset; on
  * failure the sanitised message is recorded and `consecutive_errors` grows.
  * Returns null when the feed no longer exists.
+ *
+ * Concurrent calls for the same feed share one run: an "Add calendar" first
+ * sync and the scheduled sweep must not fetch and write the same feed twice.
  */
-export async function syncFeed(
+const inFlightSyncs = new Map<number, Promise<SyncFeedResult | null>>();
+
+export function syncFeed(
+  db: SqliteFacade,
+  feedId: number,
+  options: SyncFeedOptions = {},
+): Promise<SyncFeedResult | null> {
+  const existing = inFlightSyncs.get(feedId);
+  if (existing) return existing;
+  const run = runSyncFeed(db, feedId, options).finally(() => {
+    inFlightSyncs.delete(feedId);
+  });
+  inFlightSyncs.set(feedId, run);
+  return run;
+}
+
+async function runSyncFeed(
   db: SqliteFacade,
   feedId: number,
   options: SyncFeedOptions = {},
@@ -252,6 +271,54 @@ export async function syncFeed(
       err: error,
     });
     return { ok: false, notModified: false, eventCount: 0, error: message };
+  }
+}
+
+/**
+ * How long "Add calendar" waits for the first sync before returning. A slow or
+ * large feed must never hold the HTTP response past the client timeout (axios
+ * aborts at 15s) and make a created feed look like a failed add; past the
+ * budget the sync continues in the background and the client polls the row.
+ */
+export const DEFAULT_INITIAL_SYNC_BUDGET_MS = 3000;
+
+export function initialSyncBudgetMs(): number {
+  const raw = process.env.CALENDAR_INITIAL_SYNC_BUDGET_MS;
+  if (raw === undefined || raw.trim() === '') return DEFAULT_INITIAL_SYNC_BUDGET_MS;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? n : DEFAULT_INITIAL_SYNC_BUDGET_MS;
+}
+
+export interface InitialSyncOutcome {
+  /** The completed sync, or null when it is still running in the background. */
+  result: SyncFeedResult | null;
+  /** True when the budget elapsed and the sync is continuing in the background. */
+  pending: boolean;
+}
+
+/**
+ * Start a feed's first sync and wait at most `budgetMs`. If it finishes in time
+ * the real result is returned; otherwise the sync keeps running (never lost)
+ * and `pending: true` is returned immediately.
+ */
+export async function initialFeedSync(
+  db: SqliteFacade,
+  feedId: number,
+  budgetMs: number = initialSyncBudgetMs(),
+): Promise<InitialSyncOutcome> {
+  const run = syncFeed(db, feedId);
+  // The background continuation must never surface as an unhandled rejection.
+  void run.catch(() => {});
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const pending = new Promise<'pending'>((resolve) => {
+    timer = setTimeout(() => resolve('pending'), budgetMs);
+  });
+  try {
+    const outcome = await Promise.race([run, pending]);
+    if (outcome === 'pending') return { result: null, pending: true };
+    return { result: outcome, pending: false };
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
 
