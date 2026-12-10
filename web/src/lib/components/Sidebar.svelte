@@ -2,8 +2,22 @@
 	// The workspace switcher: five smart views, then the private space, then the
 	// family space. Rendered two ways — a static desktop column and (inside the
 	// layout) the sliding mobile drawer — from this one body.
-	import { Plus, Lock, Users, Trash2, History, Settings as SettingsIcon, LayoutTemplate, Search, CalendarDays } from 'lucide-svelte';
+	import {
+		Plus,
+		Lock,
+		Users,
+		Trash2,
+		History,
+		Settings as SettingsIcon,
+		LayoutTemplate,
+		Search,
+		CalendarDays,
+		BookOpen,
+		Bug,
+		ExternalLink
+	} from 'lucide-svelte';
 	import { SMART_VIEW_ICONS, type IconComponent } from '$lib/icons';
+	import { DOCS_URL, SUPPORT_URL } from '$lib/links';
 	import ContainerIcon from './ContainerIcon.svelte';
 	import { appStore, privateContainers, familyContainers, smartCounts } from '$lib/stores/app';
 	import { uiStore, uiActions } from '$lib/stores/ui';
@@ -289,6 +303,34 @@
 		>
 			<SettingsIcon size={16} strokeWidth={2.2} class="shrink-0" />
 			{#if !collapsed}<span class="truncate text-left">Settings</span>{/if}
+		</a>
+		<a
+			href={DOCS_URL}
+			target="_blank"
+			rel="noopener noreferrer"
+			class="{itemBase} w-full px-2.5 text-ink-soft hover:text-ink hover:bg-surface2"
+			title={collapsed ? 'Documentation' : undefined}
+			on:click={onNavigate}
+		>
+			<BookOpen size={16} strokeWidth={2.2} class="shrink-0" />
+			{#if !collapsed}
+				<span class="flex-1 truncate text-left">Documentation</span>
+				<ExternalLink size={13} class="shrink-0" aria-hidden="true" />
+			{/if}
+		</a>
+		<a
+			href={SUPPORT_URL}
+			target="_blank"
+			rel="noopener noreferrer"
+			class="{itemBase} w-full px-2.5 text-ink-soft hover:text-ink hover:bg-surface2"
+			title={collapsed ? 'Report an issue' : 'Report an issue in the community Discord'}
+			on:click={onNavigate}
+		>
+			<Bug size={16} strokeWidth={2.2} class="shrink-0" />
+			{#if !collapsed}
+				<span class="flex-1 truncate text-left">Report an issue</span>
+				<ExternalLink size={13} class="shrink-0" aria-hidden="true" />
+			{/if}
 		</a>
 	</div>
 </nav>

@@ -27,8 +27,12 @@
 		Settings as SettingsIcon,
 		RefreshCw,
 		Search,
-		Shield
+		Shield,
+		BookOpen,
+		Bug,
+		ExternalLink
 	} from 'lucide-svelte';
+	import { DOCS_URL, SUPPORT_URL } from '$lib/links';
 
 	// Apply the saved palette before first paint.
 	restoreThemeEarly();
@@ -260,6 +264,26 @@
 								on:click={() => (showAccountMenu = false)}
 							>
 								<SettingsIcon size={16} strokeWidth={2.2} /> Settings
+							</a>
+							<a
+								href={DOCS_URL}
+								target="_blank"
+								rel="noopener noreferrer"
+								class="flex min-h-[44px] items-center gap-2 border-t border-line-soft px-4 text-sm text-ink hover:bg-surface2"
+								on:click={() => (showAccountMenu = false)}
+							>
+								<BookOpen size={16} strokeWidth={2.2} /> Documentation
+								<ExternalLink size={13} class="ml-auto text-ink-soft" aria-hidden="true" />
+							</a>
+							<a
+								href={SUPPORT_URL}
+								target="_blank"
+								rel="noopener noreferrer"
+								class="flex min-h-[44px] items-center gap-2 px-4 text-sm text-ink hover:bg-surface2"
+								on:click={() => (showAccountMenu = false)}
+							>
+								<Bug size={16} strokeWidth={2.2} /> Report an issue
+								<ExternalLink size={13} class="ml-auto text-ink-soft" aria-hidden="true" />
 							</a>
 							<button
 								type="button"

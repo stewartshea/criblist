@@ -9,7 +9,26 @@
 	import { notify, warn, fail } from '$lib/stores/feedback';
 	import ThemePicker from '$lib/components/ThemePicker.svelte';
 	import AdminPanel from '$lib/components/AdminPanel.svelte';
-	import { Copy, LogOut, RefreshCw, Mail, UserPlus, Check, KeyRound, Trash2, Shield, DatabaseBackup, Upload, CalendarDays, Plus, Link2 } from 'lucide-svelte';
+	import {
+		Copy,
+		LogOut,
+		RefreshCw,
+		Mail,
+		UserPlus,
+		Check,
+		KeyRound,
+		Trash2,
+		Shield,
+		DatabaseBackup,
+		Upload,
+		CalendarDays,
+		Plus,
+		Link2,
+		BookOpen,
+		Bug,
+		LifeBuoy
+	} from 'lucide-svelte';
+	import { DOCS_URL, SUPPORT_URL, SECURITY_URL } from '$lib/links';
 	import type { Invitation, McpToken } from '$lib/api';
 	import type {
 		CalendarFeedView,
@@ -1094,6 +1113,44 @@
 		>
 			<RefreshCw size={16} strokeWidth={2.4} class={syncing ? 'animate-spin' : ''} /> Sync now
 		</button>
+	</section>
+
+	<section class={card}>
+		<h2 class="mb-1 flex items-center gap-2 font-display text-lg font-semibold text-ink">
+			<LifeBuoy size={18} strokeWidth={2.4} /> Help &amp; support
+		</h2>
+		<p class="mb-3 text-sm text-ink-soft">
+			The docs site covers installation, the user guide, configuration, and the security model. Found a
+			bug or something behaving unexpectedly? Report it in the community Discord — no GitHub account
+			needed.
+		</p>
+		<div class="flex flex-col gap-2 sm:flex-row">
+			<a
+				href={DOCS_URL}
+				target="_blank"
+				rel="noopener noreferrer"
+				class="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-on-primary hover:opacity-90"
+			>
+				<BookOpen size={16} strokeWidth={2.4} /> Documentation
+			</a>
+			<a
+				href={SUPPORT_URL}
+				target="_blank"
+				rel="noopener noreferrer"
+				class="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-line px-4 text-sm font-semibold text-ink hover:bg-surface2"
+			>
+				<Bug size={16} strokeWidth={2.4} /> Report an issue
+			</a>
+		</div>
+		<p class="mt-3 text-xs text-ink-soft">
+			Please report security problems through a
+			<a
+				href={SECURITY_URL}
+				target="_blank"
+				rel="noopener noreferrer"
+				class="font-semibold text-accent hover:underline">private advisory</a
+			>, not a public channel.
+		</p>
 	</section>
 
 	{#if isPlatformAdmin}
