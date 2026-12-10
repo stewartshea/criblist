@@ -72,12 +72,15 @@
 
 	function columnRollup(items: typeof containerTasks, columns: ReturnType<typeof columnsFor>): string {
 		const fallback = columns[0]?.id ?? null;
+		const validIds = new Set(columns.map((c) => c.id));
+		const bucketFor = (t: (typeof containerTasks)[number]) =>
+			t.columnId !== null && validIds.has(t.columnId) ? t.columnId : fallback;
 		const parts: string[] = [];
 		for (const col of columns) {
-			const priced = items.filter((t) => (t.columnId ?? fallback) === col.id && typeof t.cost === 'number');
+			const priced = items.filter((t) => bucketFor(t) === col.id && typeof t.cost === 'number');
 			if (priced.length === 0) continue;
-			const total = priced.reduce((sum, t) => sum + (t.cost as number), 0);
-			parts.push(`${col.title} ${formatCost(total)}`);
+			const totalCents = priced.reduce((sum, t) => sum + Math.round((t.cost as number) * 100), 0);
+			parts.push(`${col.title} ${formatCost(totalCents / 100)}`);
 		}
 		return parts.join(' · ');
 	}

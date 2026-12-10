@@ -79,7 +79,11 @@
 		return items.filter((t) => typeof t.cost === 'number').length;
 	}
 	function costTotal(items: Task[]): number {
-		return items.reduce((sum, t) => sum + (typeof t.cost === 'number' ? t.cost : 0), 0);
+		const cents = items.reduce(
+			(sum, t) => sum + (typeof t.cost === 'number' ? Math.round(t.cost * 100) : 0),
+			0
+		);
+		return cents / 100;
 	}
 	function columnCostText(items: Task[]): string {
 		return pricedCount(items) > 0 ? formatCost(costTotal(items)) : '';

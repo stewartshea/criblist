@@ -435,7 +435,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           .array(z.string())
           .optional()
           .describe('Faceted label filter: OR within the same key (for:Mom + for:Dad), AND across different keys (for:Mom + store:Amazon); plain labels OR-match'),
-        label_prefix: z.string().optional().describe('Only tasks with a label starting with this prefix, e.g. "for:" or "price:"'),
+        label_prefix: z.string().optional().describe('Only tasks with a label starting with this prefix, e.g. "for:" or "store:"'),
         unlabeled_only: z.boolean().optional().describe('Only tasks carrying no labels'),
         include_comments: z.boolean().optional().describe('Embed each task’s full comment thread (default false)'),
         sort_by: SORT_MODE.optional().describe(
@@ -1327,18 +1327,23 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         interface Bucket {
           count: number;
           priced_count: number;
-          total: number;
+          total_cents: number;
         }
         const bump = (map: Map<string, Bucket>, key: string): Bucket => {
           let bucket = map.get(key);
           if (!bucket) {
-            bucket = { count: 0, priced_count: 0, total: 0 };
+            bucket = { count: 0, priced_count: 0, total_cents: 0 };
             map.set(key, bucket);
           }
           return bucket;
         };
-        const costOf = (t: RouteTask): number | null =>
-          typeof t.cost === 'number' ? t.cost : null;
+        const serializeBucket = (b: Bucket) => ({
+          count: b.count,
+          priced_count: b.priced_count,
+          total: b.total_cents / 100,
+        });
+        const costCentsOf = (t: RouteTask): number | null =>
+          typeof t.cost === 'number' ? Math.round(t.cost * 100) : null;
         const facetValueOf = (t: RouteTask): string | null => {
           const match = (t.labels ?? []).find((l) => l.toLowerCase().startsWith(`${facetKey}:`));
           if (!match) return null;
@@ -1355,12 +1360,12 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           const column = columnTitle(t.columnId);
           const columnBucket = bump(byColumn, column);
           columnBucket.count += 1;
-          const cost = costOf(t);
-          if (cost === null) {
+          const costCents = costCentsOf(t);
+          if (costCents === null) {
             missingCostTaskIds.push(t.id);
           } else {
             columnBucket.priced_count += 1;
-            columnBucket.total += cost;
+            columnBucket.total_cents += costCents;
           }
 
           const facetValue = facetValueOf(t);
@@ -1374,9 +1379,9 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
             }
             const facetBucket = bump(perColumn, column);
             facetBucket.count += 1;
-            if (cost !== null) {
+            if (costCents !== null) {
               facetBucket.priced_count += 1;
-              facetBucket.total += cost;
+              facetBucket.total_cents += costCents;
             }
           }
         }
@@ -1403,8 +1408,13 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           container_id,
           facet_key: facetKey,
           task_count: tasks.length,
-          byColumn: Object.fromEntries(byColumn),
-          byFacet: Object.fromEntries([...byFacet].map(([value, cols]) => [value, Object.fromEntries(cols)])),
+          byColumn: Object.fromEntries([...byColumn].map(([col, b]) => [col, serializeBucket(b)])),
+          byFacet: Object.fromEntries(
+            [...byFacet].map(([value, cols]) => [
+              value,
+              Object.fromEntries([...cols].map(([col, b]) => [col, serializeBucket(b)])),
+            ]),
+          ),
           missingCostTaskIds,
           missingFacetTaskIds,
           recentFeedback,

@@ -15,7 +15,7 @@
 	export let onClear: () => void = () => {};
 
 	$: model = labelFilterModel(tasks);
-	$: show = model.hasLabeled || model.hasUnlabeled;
+	$: show = model.hasLabeled;
 
 	$: options = [
 		...model.options.map((o) => ({ label: o.label, value: o.key, count: o.count })),
