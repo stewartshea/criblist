@@ -111,7 +111,9 @@ function taskMatchesQuery(task: RouteTask, query: string): boolean {
   const needle = query.toLowerCase();
   return (
     task.title.toLowerCase().includes(needle) ||
-    (task.notes ?? '').toLowerCase().includes(needle)
+    (task.notes ?? '').toLowerCase().includes(needle) ||
+    (task.labels ?? []).some((label) => label.toLowerCase().includes(needle)) ||
+    (task.subtasks ?? []).some((subtask) => subtask.title.toLowerCase().includes(needle))
   );
 }
 
@@ -363,7 +365,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         smart_view: SMART_VIEW.optional().describe('A smart view: my_day, starred, inbox, assigned, upcoming'),
         completed: z.boolean().optional().describe('Filter by completion (omit for both)'),
         visibility: VISIBILITY.optional().describe('Filter by visibility (private/family)'),
-        query: z.string().optional().describe('Case-insensitive substring match on title or notes'),
+        query: z.string().optional().describe('Case-insensitive substring match on title, notes, labels, or subtask titles'),
         label: z.string().optional().describe('Only tasks carrying this label'),
         unlabeled_only: z.boolean().optional().describe('Only tasks carrying no labels'),
         sort_by: SORT_MODE.optional().describe(

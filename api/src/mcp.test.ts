@@ -657,6 +657,35 @@ describe('mcp label and sort ergonomics', () => {
     expect(denied.body.result.isError).toBe(true);
   });
 
+  it('matches list_tasks query on labels and subtask titles', async () => {
+    const { plaintext } = await mintToken(A.token);
+    const list = sc(
+      await callTool(plaintext, 'create_container', { kind: 'list', title: 'Query Fields' }),
+    ).container;
+    const labeled = sc(
+      await callTool(plaintext, 'create_task', {
+        title: 'Buy pantry staples',
+        list_id: list.id,
+        labels: ['Costco'],
+      }),
+    ).task;
+    const subbed = sc(
+      await callTool(plaintext, 'create_task', {
+        title: 'Furnace upkeep',
+        list_id: list.id,
+        subtasks: ['Buy spare filter'],
+      }),
+    ).task;
+
+    const byLabel = sc(await callTool(plaintext, 'list_tasks', { list_id: list.id, query: 'costco' })).tasks;
+    expect((byLabel as Array<{ id: number }>).map((t) => t.id)).toContain(labeled.id);
+
+    const bySubtask = sc(
+      await callTool(plaintext, 'list_tasks', { list_id: list.id, query: 'spare filter' }),
+    ).tasks;
+    expect((bySubtask as Array<{ id: number }>).map((t) => t.id)).toContain(subbed.id);
+  });
+
   it('advertises the new write tools', async () => {
     const { plaintext } = await mintToken(A.token);
     const list = await mcp(plaintext, { jsonrpc: '2.0', id: 2, method: 'tools/list' });

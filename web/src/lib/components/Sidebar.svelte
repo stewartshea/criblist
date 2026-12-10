@@ -2,7 +2,7 @@
 	// The workspace switcher: five smart views, then the private space, then the
 	// family space. Rendered two ways — a static desktop column and (inside the
 	// layout) the sliding mobile drawer — from this one body.
-	import { Plus, Lock, Users, Trash2, History, Settings as SettingsIcon, LayoutTemplate } from 'lucide-svelte';
+	import { Plus, Lock, Users, Trash2, History, Settings as SettingsIcon, LayoutTemplate, Search } from 'lucide-svelte';
 	import { SMART_VIEW_ICONS, type IconComponent } from '$lib/icons';
 	import ContainerIcon from './ContainerIcon.svelte';
 	import { appStore, privateContainers, familyContainers, smartCounts } from '$lib/stores/app';
@@ -39,6 +39,9 @@
 	function isSmartActive(id: SmartView): boolean {
 		return $uiStore.selection.kind === 'smart' && $uiStore.selection.id === id;
 	}
+	function isSearchActive(): boolean {
+		return $uiStore.selection.kind === 'search';
+	}
 	function isTrashActive(): boolean {
 		return $uiStore.selection.kind === 'trash';
 	}
@@ -57,6 +60,11 @@
 	}
 	function selectSmart(id: SmartView) {
 		uiActions.selectSmart(id);
+		onGoWorkspace();
+		onNavigate();
+	}
+	function selectSearch() {
+		uiActions.openSearch();
 		onGoWorkspace();
 		onNavigate();
 	}
@@ -96,6 +104,20 @@
 
 <nav class="flex h-full flex-col gap-1 overflow-y-auto px-2.5 py-3" aria-label="Workspace">
 	<div class="flex flex-col gap-0.5">
+		<button
+			type="button"
+			class="{itemBase} w-full px-2.5 {isSearchActive()
+				? 'bg-primary text-on-primary shadow-sm'
+				: 'text-ink hover:bg-surface2'}"
+			aria-current={isSearchActive() ? 'page' : undefined}
+			title={collapsed ? 'Search' : undefined}
+			on:click={selectSearch}
+		>
+			<Search size={18} strokeWidth={isSearchActive() ? 2.3 : 1.9} class="shrink-0" />
+			{#if !collapsed}
+				<span class="flex-1 truncate text-left">Search</span>
+			{/if}
+		</button>
 		{#each smartViews as view (view.id)}
 			{@const active = isSmartActive(view.id)}
 			{@const count = $smartCounts[view.id]}

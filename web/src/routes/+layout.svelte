@@ -26,6 +26,7 @@
 		LogOut,
 		Settings as SettingsIcon,
 		RefreshCw,
+		Search,
 		Shield
 	} from 'lucide-svelte';
 
@@ -51,6 +52,7 @@
 		path = window.location.pathname;
 		authActions.setLoading(false);
 		refreshOutboxCount();
+		isMac = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent);
 		window.addEventListener(UNAUTHORIZED, onUnauthorized);
 		if ('serviceWorker' in navigator) {
 			navigator.serviceWorker.register('/sw.js').catch(() => {
@@ -100,7 +102,56 @@
 	}
 
 	$: standalone = path === '/login' || path === '/join';
+
+	// Platform-aware hint for the desktop search pill.
+	let isMac = false;
+	$: shortcutHint = isMac ? '⌘K' : 'Ctrl K';
+
+	/**
+	 * Open (or refocus) the global search view. Leaves any non-workspace route
+	 * first — the workspace lives at `/` — so the search view is actually shown.
+	 */
+	function activateSearch() {
+		goToWorkspace();
+		uiActions.openSearch();
+	}
+
+	/** True when keystrokes should type rather than trigger shortcuts. */
+	function isTypingTarget(target: EventTarget | null): boolean {
+		if (!(target instanceof HTMLElement)) return false;
+		const tag = target.tagName;
+		return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+	}
+
+	function handleGlobalKeydown(e: KeyboardEvent) {
+		if (standalone || !$authStore.isAuthenticated) return;
+
+		// Cmd+K / Ctrl+K opens or refocuses search from anywhere.
+		if ((e.metaKey || e.ctrlKey) && (e.key === 'k' || e.key === 'K')) {
+			e.preventDefault();
+			activateSearch();
+			return;
+		}
+
+		const modalOpen =
+			$uiStore.sheetTaskId !== null || $uiStore.createOpen || $uiStore.mobileNavOpen;
+
+		// `/` opens search only when not typing and no modal is open.
+		if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey && !modalOpen && !isTypingTarget(e.target)) {
+			e.preventDefault();
+			activateSearch();
+			return;
+		}
+
+		// Escape clears the query, then returns to the previous view.
+		if (e.key === 'Escape' && $uiStore.selection.kind === 'search' && !modalOpen) {
+			if ($uiStore.searchQuery) uiActions.setSearchQuery('');
+			else uiActions.closeSearch();
+		}
+	}
 </script>
+
+<svelte:window on:keydown={handleGlobalKeydown} />
 
 <FeedbackToasts />
 
@@ -116,7 +167,7 @@
 	</div>
 {:else}
 	<header class="sticky top-0 z-40 border-b border-on-primary/10 bg-primary shadow-sm">
-		<div class="mx-auto flex items-center gap-2 px-3 py-2.5 md:gap-3 {$uiStore.wideView ? 'max-w-none' : 'max-w-6xl'}">
+		<div class="mx-auto flex items-center gap-1.5 px-3 py-2.5 sm:gap-2 md:gap-3 {$uiStore.wideView ? 'max-w-none' : 'max-w-6xl'}">
 			<button
 				type="button"
 				class="flex h-11 w-11 items-center justify-center rounded-full text-on-primary hover:bg-on-primary/10 md:hidden"
@@ -130,7 +181,7 @@
 				<span class="flex h-9 w-9 items-center justify-center rounded-full border border-accent/60 bg-accent/15 text-accent">
 					<CribListMark size={20} />
 				</span>
-				<span class="font-display text-lg font-bold tracking-tight text-on-primary">CribList</span>
+				<span class="hidden font-display text-lg font-bold tracking-tight text-on-primary sm:inline">CribList</span>
 			</button>
 
 			<button
@@ -143,6 +194,28 @@
 			</button>
 
 			<div class="ml-auto flex items-center gap-2">
+				<button
+					type="button"
+					class="flex h-10 w-10 items-center justify-center rounded-full text-on-primary/80 hover:bg-on-primary/10 md:hidden"
+					aria-label="Search"
+					on:click={activateSearch}
+				>
+					<Search size={19} strokeWidth={2.2} />
+				</button>
+				<button
+					type="button"
+					class="hidden h-10 items-center gap-2 rounded-full bg-on-primary/10 px-3 text-sm font-medium text-on-primary hover:bg-on-primary/20 md:inline-flex"
+					aria-label="Search lists, projects, and tasks"
+					title={shortcutHint}
+					on:click={activateSearch}
+				>
+					<Search size={16} strokeWidth={2.4} />
+					<span>Search…</span>
+					<kbd
+						class="hidden rounded bg-on-primary/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-on-primary/80 lg:inline-block"
+						>{shortcutHint}</kbd
+					>
+				</button>
 				{#if $outboxCount > 0}
 					<span class="hidden items-center rounded-full bg-on-primary/15 px-2.5 py-1 text-xs font-semibold text-on-primary sm:inline-flex">
 						{$outboxCount} to sync
