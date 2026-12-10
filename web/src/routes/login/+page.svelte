@@ -6,7 +6,8 @@
 	import { authStore, authActions } from '$lib/stores/auth';
 	import MascotLogo from '$lib/components/MascotLogo.svelte';
 	import ThemePicker from '$lib/components/ThemePicker.svelte';
-	import { AlertCircle, Check } from 'lucide-svelte';
+	import { AlertCircle, Check, BookOpen, Bug } from 'lucide-svelte';
+	import { DOCS_URL, SUPPORT_URL } from '$lib/links';
 
 	let view: 'signin' | 'register' | 'forgot' = 'signin';
 	let email = '';
@@ -287,5 +288,25 @@
 				</button>
 			</div>
 		{/if}
+	</div>
+
+	<div class="mt-6 flex flex-wrap items-center justify-center gap-x-5 gap-y-1 text-sm text-ink-soft">
+		<a
+			href={DOCS_URL}
+			target="_blank"
+			rel="noopener noreferrer"
+			class="inline-flex min-h-[44px] items-center gap-1.5 font-medium hover:text-ink"
+		>
+			<BookOpen size={15} strokeWidth={2.2} aria-hidden="true" /> Documentation
+		</a>
+		<a
+			href={SUPPORT_URL}
+			target="_blank"
+			rel="noopener noreferrer"
+			class="inline-flex min-h-[44px] items-center gap-1.5 font-medium hover:text-ink"
+			title="Report an issue in the community Discord"
+		>
+			<Bug size={15} strokeWidth={2.2} aria-hidden="true" /> Report an issue
+		</a>
 	</div>
 </div>
