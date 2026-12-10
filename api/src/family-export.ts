@@ -158,7 +158,7 @@ const templateSchema = z.object({
   sortMode: sortModeSchema.default('manual'),
   sourceBuiltinId: nullableString,
   position: z.number().default(0),
-  blueprint: templateBlueprintSchema.default({ columns: [], tasks: [] }),
+  blueprint: templateBlueprintSchema.default({ columns: [], tasks: [], enabledFields: [] }),
   createdAt: nullableString,
   updatedAt: nullableString,
 });
@@ -512,7 +512,7 @@ export async function restoreFamily(
           t.defaultView,
           t.sortMode ?? 'manual',
           t.sourceBuiltinId ?? null,
-          JSON.stringify(t.blueprint ?? { columns: [], tasks: [] }),
+          JSON.stringify(t.blueprint ?? { columns: [], tasks: [], enabledFields: [] }),
           t.position,
           t.createdAt ?? now,
           t.updatedAt ?? now,

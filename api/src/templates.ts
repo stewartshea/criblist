@@ -162,7 +162,7 @@ export function parseBlueprint(raw: unknown): TemplateBlueprint {
     }
   }
   const parsed = templateBlueprintSchema.safeParse(value ?? {});
-  return parsed.success ? parsed.data : { columns: [], tasks: [] };
+  return parsed.success ? parsed.data : { columns: [], tasks: [], enabledFields: [] };
 }
 
 /**
@@ -391,7 +391,7 @@ export async function createCustomTemplate(
   const visibility: Visibility = input.visibility ?? 'family';
   const defaultView = input.defaultView ?? seed.defaultView ?? (kind === 'project' ? 'board' : 'list');
   const sortMode = input.sortMode ?? seed.sortMode ?? 'manual';
-  const blueprint = parseBlueprint(input.blueprint ?? seed.blueprint ?? { columns: [], tasks: [] });
+  const blueprint = parseBlueprint(input.blueprint ?? seed.blueprint ?? { columns: [], tasks: [], enabledFields: [] });
 
   const now = isoNow();
   const res = await db.execute({
