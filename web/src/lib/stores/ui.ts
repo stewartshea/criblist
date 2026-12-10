@@ -8,6 +8,7 @@ import type { ContainerKind, SmartView, SortMode, ViewMode, Visibility } from '$
 export type Selection =
 	| { kind: 'smart'; id: SmartView }
 	| { kind: 'container'; containerKind: ContainerKind; id: number }
+	| { kind: 'search' }
 	| { kind: 'trash' }
 	| { kind: 'activity' }
 	| { kind: 'templates' };
@@ -30,6 +31,12 @@ interface UiState {
 	sidebarCollapsed: boolean;
 	/** When true, the content column drops its max-width cap (a wide Kanban board). */
 	wideView: boolean;
+	/** Session-only: the live query in SearchView, never persisted. */
+	searchQuery: string;
+	/** Where `closeSearch()` returns to; null falls back to DEFAULT_SELECTION. */
+	previousSelection: Selection | null;
+	/** Bumped to ask SearchView to focus its input (e.g. Cmd/Ctrl+K). */
+	searchFocusAt: number;
 }
 
 /** The default sort for a smart view: due date first, matching the server's order. */
@@ -59,6 +66,9 @@ function readPersisted(): Persisted {
 	} catch {
 		/* corrupted storage — fall back to defaults */
 	}
+	// Search is a transient view: never restore into it, even if an older
+	// build persisted it, so a reload never traps the user on a blank search.
+	if (out.selection?.kind === 'search') out.selection = DEFAULT_SELECTION;
 	return out;
 }
 
@@ -74,14 +84,22 @@ export const uiStore = writable<UiState>({
 	mobileNavOpen: false,
 	sidebarCollapsed: persisted.sidebarCollapsed,
 	// Session-only (not persisted): a fresh load always starts capped.
-	wideView: false
+	wideView: false,
+	// Search state is session-only: a fresh load always starts empty.
+	searchQuery: '',
+	previousSelection: null,
+	searchFocusAt: 0
 });
 
 function persist(state: UiState): void {
 	if (!browser) return;
 	try {
 		const data: Persisted = {
-			selection: state.selection,
+			// Search is transient; persist the view it would return to instead.
+			selection:
+				state.selection.kind === 'search'
+					? (state.previousSelection ?? DEFAULT_SELECTION)
+					: state.selection,
 			viewMode: state.viewMode,
 			smartSortModes: state.smartSortModes,
 			sidebarCollapsed: state.sidebarCollapsed
@@ -154,6 +172,47 @@ export const uiActions = {
 				selection: { kind: 'templates' as const },
 				mobileNavOpen: false,
 				wideView: false
+			};
+			persist(next);
+			return next;
+		});
+	},
+	/**
+	 * Open the global search view, remembering the current view so `closeSearch`
+	 * can return to it. `initialQuery` (optional) seeds the input; when omitted
+	 * an existing query is kept (so Cmd/Ctrl+K refocuses rather than resets).
+	 */
+	openSearch(initialQuery?: string) {
+		uiStore.update((s) => {
+			const next = {
+				...s,
+				previousSelection: s.selection.kind === 'search' ? s.previousSelection : s.selection,
+				selection: { kind: 'search' as const },
+				searchQuery: initialQuery !== undefined ? initialQuery : s.searchQuery,
+				searchFocusAt: s.searchFocusAt + 1,
+				mobileNavOpen: false,
+				wideView: false
+			};
+			persist(next);
+			return next;
+		});
+	},
+	/** Update the live query (session-only, never persisted). */
+	setSearchQuery(searchQuery: string) {
+		uiStore.update((s) => ({ ...s, searchQuery }));
+	},
+	/** Bump the focus token so SearchView focuses its input. */
+	focusSearch() {
+		uiStore.update((s) => ({ ...s, searchFocusAt: s.searchFocusAt + 1 }));
+	},
+	/** Close search and return to the view that opened it. */
+	closeSearch() {
+		uiStore.update((s) => {
+			const next = {
+				...s,
+				selection: s.previousSelection ?? DEFAULT_SELECTION,
+				previousSelection: null,
+				searchQuery: ''
 			};
 			persist(next);
 			return next;

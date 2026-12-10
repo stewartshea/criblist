@@ -33,6 +33,7 @@
 	import TrashView from '$lib/components/TrashView.svelte';
 	import ActivityView from '$lib/components/ActivityView.svelte';
 	import TemplatesView from '$lib/components/TemplatesView.svelte';
+	import SearchView from '$lib/components/SearchView.svelte';
 	import SaveTemplateModal from '$lib/components/SaveTemplateModal.svelte';
 	import { SMART_VIEW_ICONS, type IconComponent } from '$lib/icons';
 	import { containerTitle } from '$lib/format';
@@ -80,7 +81,7 @@
 				? `smart:${selection.id}`
 				: selection.kind === 'container'
 					? `${selection.containerKind}:${selection.id}`
-					: 'trash';
+					: selection.kind;
 		if (scope !== filterScope) {
 			filterScope = scope;
 			labelFilter = [];
@@ -314,6 +315,8 @@
 			onClearLabels={clearLabelFilter}
 		/>
 	{/if}
+{:else if selection.kind === 'search'}
+	<SearchView />
 {:else if selection.kind === 'trash'}
 	<TrashView />
 {:else if selection.kind === 'activity'}
