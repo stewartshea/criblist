@@ -3,12 +3,14 @@
 	import { browser } from '$app/environment';
 	import { goto } from '$app/navigation';
 	import { familiesAPI, flushOutbox, refreshOutboxCount, outboxCount, mcpTokensAPI, calendarsAPI } from '$lib/api';
-	import { appStore, loadApp, resetApp } from '$lib/stores/app';
+	import { appStore, containerActions, loadApp, resetApp } from '$lib/stores/app';
 	import { calendarActions } from '$lib/stores/calendar';
 	import { authActions } from '$lib/stores/auth';
 	import { notify, warn, fail } from '$lib/stores/feedback';
 	import ThemePicker from '$lib/components/ThemePicker.svelte';
 	import AdminPanel from '$lib/components/AdminPanel.svelte';
+	import ContainerIcon from '$lib/components/ContainerIcon.svelte';
+	import { containerTitle } from '$lib/format';
 	import {
 		Copy,
 		LogOut,
@@ -26,15 +28,21 @@
 		Link2,
 		BookOpen,
 		Bug,
-		LifeBuoy
+		LifeBuoy,
+		SlidersHorizontal,
+		Lock,
+		Users
 	} from 'lucide-svelte';
 	import { DOCS_URL, SUPPORT_URL, SECURITY_URL } from '$lib/links';
 	import type { Invitation, McpToken } from '$lib/api';
-	import type {
-		CalendarFeedView,
-		CalendarShareMode,
-		CalendarTokenScope,
-		CalendarTokenSummary
+	import {
+		OPTIONAL_FIELD_OPTIONS,
+		type CalendarFeedView,
+		type CalendarShareMode,
+		type CalendarTokenScope,
+		type CalendarTokenSummary,
+		type Container,
+		type OptionalTaskField
 	} from '$lib/types';
 
 	let invitations: Invitation[] = [];
@@ -388,6 +396,27 @@
 	$: memberCount = $appStore.members.length;
 	$: isPlatformAdmin = $appStore.user?.isPlatformAdmin ?? false;
 
+	// ── Optional task fields ────────────────────────────────────────────────
+	$: activeContainers = $appStore.containers
+		.filter((c) => !c.archivedAt && !c.deletedAt)
+		.slice()
+		.sort((a, b) => {
+			if (a.kind !== b.kind) return a.kind === 'project' ? -1 : 1;
+			return containerTitle(a).localeCompare(containerTitle(b));
+		});
+
+	function enabledCountFor(field: OptionalTaskField, containers: Container[]): number {
+		return containers.filter((c) => (c.enabledFields ?? []).includes(field)).length;
+	}
+
+	async function toggleContainerField(container: Container, fieldId: OptionalTaskField, fieldLabel: string) {
+		const current = container.enabledFields ?? [];
+		const enabling = !current.includes(fieldId);
+		const next = enabling ? [...current, fieldId] : current.filter((f) => f !== fieldId);
+		await containerActions.update(container.kind, container.id, { enabledFields: next });
+		notify(`${enabling ? 'Enabled' : 'Disabled'} ${fieldLabel} on “${containerTitle(container)}”.`);
+	}
+
 	async function loadInvitations() {
 		try {
 			invitations = await familiesAPI.invitations();
@@ -643,6 +672,85 @@
 				<span class="text-sm text-ink-soft">Customise</span>
 				<ThemePicker variant="surface" />
 			</div>
+		</div>
+	</section>
+
+	<section class={card} id="optional-fields">
+		<h2 class="mb-1 flex items-center gap-2 font-display text-lg font-semibold text-ink">
+			<SlidersHorizontal size={18} strokeWidth={2.4} /> Optional task fields
+		</h2>
+		<p class="mb-4 text-sm text-ink-soft">
+			Optional fields stay off by default so everyday lists remain uncluttered. Add them only to the projects and
+			lists that need them.
+		</p>
+
+		<div class="space-y-3">
+			{#each OPTIONAL_FIELD_OPTIONS as opt (opt.id)}
+				{@const count = enabledCountFor(opt.id, activeContainers)}
+				<div class="rounded-xl border border-line-soft bg-surface p-3.5">
+					<div class="flex flex-wrap items-start justify-between gap-2">
+						<div class="min-w-0 flex-1">
+							<h3 class="font-display text-base font-semibold text-ink">{opt.label}</h3>
+							<p class="mt-0.5 text-xs text-ink-soft">{opt.description}</p>
+						</div>
+						<span
+							class="inline-flex h-6 shrink-0 items-center rounded-full px-2.5 text-[11px] font-semibold {count > 0
+								? 'bg-ok text-ok-text'
+								: 'bg-surface2 text-ink-soft'}"
+						>
+							{#if count > 0}
+								Active on {count} {count === 1 ? 'board/list' : 'boards/lists'}
+							{:else}
+								Off everywhere
+							{/if}
+						</span>
+					</div>
+
+					{#if activeContainers.length > 0}
+						<div class="mt-3 space-y-1.5 border-t border-line-soft pt-3">
+							<p class="text-[11px] font-bold uppercase tracking-wide text-ink-soft">
+								Add to projects &amp; lists
+							</p>
+							{#each activeContainers as c (`${c.kind}-${c.id}`)}
+								{@const enabled = (c.enabledFields ?? []).includes(opt.id)}
+								<label
+									class="flex min-h-[44px] cursor-pointer items-center gap-3 rounded-xl border px-3 py-2 transition-colors {enabled
+										? 'border-accent bg-accent-soft/40'
+										: 'border-line-soft bg-surface hover:border-line'}"
+								>
+									<input
+										type="checkbox"
+										class="h-4 w-4 shrink-0 rounded border-line text-primary focus:ring-accent"
+										checked={enabled}
+										on:change={() => toggleContainerField(c, opt.id, opt.label)}
+									/>
+									<span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-surface2 text-primary">
+										<ContainerIcon icon={c.icon} kind={c.kind} size={15} strokeWidth={2.1} />
+									</span>
+									<span class="min-w-0 flex-1 truncate text-sm font-medium text-ink">
+										{containerTitle(c)}
+									</span>
+									<span class="inline-flex shrink-0 items-center gap-1 rounded-full bg-surface2 px-2 py-0.5 text-[11px] font-semibold text-ink-soft">
+										{#if c.visibility === 'private'}
+											<Lock size={10} strokeWidth={2.4} /> Private
+										{:else}
+											<Users size={10} strokeWidth={2.4} /> Family
+										{/if}
+									</span>
+									<span class="hidden shrink-0 text-[11px] font-semibold capitalize text-ink-soft sm:inline">
+										{c.kind}
+									</span>
+								</label>
+							{/each}
+						</div>
+					{:else}
+						<p class="mt-3 border-t border-line-soft pt-3 text-xs text-ink-soft">
+							No projects or lists yet. Create one first — or pick the Gift Research &amp; Shopping Board
+							template, which enables Cost automatically.
+						</p>
+					{/if}
+				</div>
+			{/each}
 		</div>
 	</section>
 

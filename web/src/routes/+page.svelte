@@ -417,7 +417,16 @@
 			/>
 		</div>
 		<div>
-			<p class="mb-1.5 text-xs font-bold uppercase tracking-wide text-ink-soft">Optional task fields</p>
+			<div class="mb-1.5 flex items-center justify-between gap-2">
+				<p class="text-xs font-bold uppercase tracking-wide text-ink-soft">Optional task fields</p>
+				<a
+					href="/settings#optional-fields"
+					class="text-xs font-semibold text-link hover:underline"
+					on:click={() => (editOpen = false)}
+				>
+					Manage in Settings
+				</a>
+			</div>
 			<div class="space-y-1.5">
 				{#each OPTIONAL_FIELD_OPTIONS as opt (opt.id)}
 					<label
