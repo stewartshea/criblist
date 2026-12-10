@@ -53,9 +53,10 @@ Worth being explicit, because "no" is easier to respect when it is written down.
 
 ## Shipped
 
-The current feature set is listed in [Features →](../features/), and the release
-history is on the
-[releases page](https://github.com/stewartshea/criblist/releases).
+The current feature set is in [Features →](../features/), and every release is
+written up in [What's new →](../whats-new/) — assembled from the project's
+[GitHub releases](https://github.com/stewartshea/criblist/releases) at build
+time.
 
 ## Have a say
 

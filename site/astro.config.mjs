@@ -127,6 +127,7 @@ export default defineConfig({
 					label: 'Project',
 					items: [
 						{ label: 'Roadmap', slug: 'project/roadmap' },
+						{ label: "What's new", slug: 'whats-new' },
 						{ label: 'Contributing', slug: 'project/contributing' },
 					],
 				},

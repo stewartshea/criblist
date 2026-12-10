@@ -30,6 +30,7 @@ const BODY = `# CribList
 - [Installation](${url('getting-started/installation/')}): the two-container setup, and running beside CribTracker.
 - [First run](${url('getting-started/first-run/')}): the first account, a first list, and inviting the household.
 - [User guide](${url('guides/user-guide/')}): day-to-day use.
+- [Calendars](${url('guides/calendars/')}): sync family calendars and subscribe to due dates.
 - [Agent access (MCP)](${url('reference/agent-access/')}): connect an AI agent, with the full tool list.
 - [Security model](${url('reference/security/')}): what CribList encrypts and the threat model.
 - [Architecture](${url('reference/architecture/')}): the file-per-family design and the CribTracker bridge.
@@ -39,6 +40,7 @@ const BODY = `# CribList
 - [Reverse proxy & TLS](${url('guides/reverse-proxy-and-tls/')}).
 - [Kubernetes](${url('guides/kubernetes/')}).
 - [Roadmap](${url('project/roadmap/')}).
+- [What's new](${url('whats-new/')}): every release, newest first.
 - [Contributing](${url('project/contributing/')}).
 
 ## Optional

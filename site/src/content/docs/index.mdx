@@ -10,6 +10,7 @@ hero:
 import mascot from '../../assets/mascot.svg';
 import { HOSTED_URL, withBase } from '../../site.config';
 import FeatureCarousel from '../../components/FeatureCarousel.astro';
+import ReleaseFeed from '../../components/ReleaseFeed.astro';
 
 <div class="ct-hero-mascot not-content">
 	<img src={mascot.src} alt="CribList — a shades-wearing character holding up a gold VIP check board" width="260" height="161" />
@@ -113,20 +114,11 @@ Same software, same features. Pick whichever fits your household.
 
 ## What's new
 
-<div class="ct-new not-content">
-	<div class="ct-new__body">
-		<div class="ct-new__top">
-			<span class="ct-new__chip">Preview</span>
-			<h3>A household bridge from CribTracker</h3>
-		</div>
-		<p>Optional and off by default: point a sibling CribTracker instance at CribList and its <strong>low-stock</strong> and <strong>due-maintenance</strong> events land as tasks in a shared list — "buy furnace filters", "the diapers are running low". The dependency points one way, and a webhook can only ever target a <em>family</em> list, never a private one.</p>
-		<p class="ct-new__link">
-			<a href={withBase('reference/architecture/')}>How the bridge works →</a>
-			<span aria-hidden="true">·</span>
-			<a href={withBase('features/')}>Everything in the app →</a>
-		</p>
-	</div>
-</div>
+The latest release, pulled from the project's
+[GitHub releases](https://github.com/stewartshea/criblist/releases) when this
+page builds — so it never goes stale.
+
+<ReleaseFeed limit={1} compact />
 
 ## Help it keep going
 

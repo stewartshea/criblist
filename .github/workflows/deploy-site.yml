@@ -8,6 +8,12 @@ name: Build and deploy CribList site
 
 on:
   workflow_dispatch:
+  # A published release should refresh "What's new" without anyone touching the
+  # site. Note a release created by the default GITHUB_TOKEN does not raise this
+  # event, so release.yml also dispatches this workflow directly; this trigger
+  # covers a release cut by hand from the GitHub UI.
+  release:
+    types: [published]
   push:
     branches: [main]
     paths:
@@ -54,6 +60,10 @@ jobs:
           # repository variables to publish elsewhere.
           SITE_BASE: ${{ vars.SITE_BASE || '/' }}
           SITE_URL: ${{ vars.SITE_URL || 'https://www.criblist.ca' }}
+          # Read the release list for "What's new" at build time. A token lifts
+          # the anonymous 60-requests-per-hour API limit; the loader falls back
+          # to the committed snapshot if the API is unreachable.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: npm run build
 
       - name: Upload Pages artifact

@@ -1,0 +1,93 @@
+---
+// ReleaseFeed.astro
+// Renders recent GitHub releases as the "What's new" cards, from data read at
+// build time (see lib/releases.ts). The homepage uses `limit={1} compact`; the
+// dedicated What's new page uses the default full form.
+import { loadReleases } from '../lib/releases';
+import { parseReleaseNotes, compactNotes } from '../lib/release-notes';
+import { withBase } from '../site.config';
+import ReleaseNotes from './ReleaseNotes.astro';
+
+interface Props {
+	/** How many releases to show, newest first. */
+	limit?: number;
+	/** Trim to a headline plus a few bullets, for the homepage. */
+	compact?: boolean;
+}
+
+const { limit = 10, compact = false } = Astro.props;
+const { releases, source, asOf } = await loadReleases(limit);
+
+function formatDate(iso: string): string {
+	const date = new Date(iso);
+	if (Number.isNaN(date.getTime())) return '';
+	return date.toLocaleDateString('en-CA', {
+		year: 'numeric',
+		month: 'short',
+		day: 'numeric',
+		timeZone: 'UTC',
+	});
+}
+
+const cards = releases.map((release) => {
+	const parsed = parseReleaseNotes(release.body);
+	const trimmed = compact ? compactNotes(parsed) : { blocks: parsed, truncated: false };
+	return { release, blocks: trimmed.blocks, truncated: trimmed.truncated };
+});
+---
+
+<div class="ct-releases not-content">
+	{
+		releases.length === 0 && (
+			<p class="ct-releases__note">
+				No releases yet — the first one will appear here. Until then, follow{' '}
+				<a href="https://github.com/stewartshea/criblist/releases" rel="noopener">
+					the releases page
+				</a>
+				.
+			</p>
+		)
+	}
+
+	{
+		cards.map(({ release, blocks, truncated }) => (
+			<article class="ct-new">
+				<div class="ct-new__body">
+					<div class="ct-new__top">
+						<span class="ct-new__chip">{release.tag}</span>
+						{release.prerelease && <span class="ct-new__chip">Pre-release</span>}
+						<h3>{release.name}</h3>
+						{formatDate(release.publishedAt) && (
+							<span class="ct-new__date">{formatDate(release.publishedAt)}</span>
+						)}
+					</div>
+
+					<ReleaseNotes blocks={blocks} />
+
+					{truncated && <p class="ct-new__more">…and more in the full notes.</p>}
+
+					<p class="ct-new__link">
+						<a href={release.url} rel="noopener">
+							Release notes on GitHub →
+						</a>
+						{compact && (
+							<>
+								<span aria-hidden="true">·</span>
+								<a href={withBase('whats-new/')}>All releases →</a>
+							</>
+						)}
+					</p>
+				</div>
+			</article>
+		))
+	}
+
+	{
+		source === 'fallback' && releases.length > 0 && (
+			<p class="ct-releases__note">
+				Release feed is showing the last saved snapshot
+				{formatDate(asOf) ? ` (${formatDate(asOf)})` : ''} — it refreshes on the next build.
+			</p>
+		)
+	}
+</div>

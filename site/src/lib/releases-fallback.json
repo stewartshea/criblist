@@ -1,0 +1,46 @@
+{
+  "generatedAt": "2026-12-10T04:50:43.157Z",
+  "repo": "stewartshea/criblist",
+  "releases": [
+    {
+      "tag": "v2026.12.10",
+      "name": "v2026.12.10",
+      "publishedAt": "2026-12-10T04:17:51Z",
+      "url": "https://github.com/stewartshea/criblist/releases/tag/v2026.12.10",
+      "body": "## What's Changed\n* feat(search): simple global search across projects, lists, and tasks by @stewartshea in https://github.com/stewartshea/criblist/pull/13\n* feat: calendar sync & shared family calendar (Phase 1) by @stewartshea in https://github.com/stewartshea/criblist/pull/14\n\n\n**Full Changelog**: https://github.com/stewartshea/criblist/compare/v2026.12.09.4...v2026.12.10",
+      "prerelease": false
+    },
+    {
+      "tag": "v2026.12.09.4",
+      "name": "v2026.12.09.4",
+      "publishedAt": "2026-12-09T17:33:52Z",
+      "url": "https://github.com/stewartshea/criblist/releases/tag/v2026.12.09.4",
+      "body": "## What's Changed\n* feat(activity): append-only family activity stream by @stewartshea in https://github.com/stewartshea/criblist/pull/6\n* feat: sort and group tasks by label (single-list multi-store workflow) by @stewartshea in https://github.com/stewartshea/criblist/pull/8\n* feat: reusable list and project templates (built-in gallery + custom) by @stewartshea in https://github.com/stewartshea/criblist/pull/10\n\n\n**Full Changelog**: https://github.com/stewartshea/criblist/compare/v2026.12.09.3...v2026.12.09.4",
+      "prerelease": false
+    },
+    {
+      "tag": "v2026.12.09.3",
+      "name": "v2026.12.09.3",
+      "publishedAt": "2026-12-09T06:31:04Z",
+      "url": "https://github.com/stewartshea/criblist/releases/tag/v2026.12.09.3",
+      "body": "## What's Changed\n* Discord CI notifications and recoverable deleted/archived items by @stewartshea in https://github.com/stewartshea/criblist/pull/4\n\n\n**Full Changelog**: https://github.com/stewartshea/criblist/compare/v2026.12.09.2...v2026.12.09.3",
+      "prerelease": false
+    },
+    {
+      "tag": "v2026.12.09.2",
+      "name": "v2026.12.09.2",
+      "publishedAt": "2026-12-09T06:02:38Z",
+      "url": "https://github.com/stewartshea/criblist/releases/tag/v2026.12.09.2",
+      "body": "## What's Changed\n* feat(api,web): per-family JSON export and restore by @stewartshea in https://github.com/stewartshea/criblist/pull/1\n* feat(previews): per-PR preview environments by @stewartshea in https://github.com/stewartshea/criblist/pull/3\n\n## New Contributors\n* @stewartshea made their first contribution in https://github.com/stewartshea/criblist/pull/1\n\n**Full Changelog**: https://github.com/stewartshea/criblist/compare/v2026.12.09...v2026.12.09.2",
+      "prerelease": false
+    },
+    {
+      "tag": "v2026.12.09",
+      "name": "v2026.12.09",
+      "publishedAt": "2026-12-09T03:37:38Z",
+      "url": "https://github.com/stewartshea/criblist/releases/tag/v2026.12.09",
+      "body": "**Full Changelog**: https://github.com/stewartshea/criblist/commits/v2026.12.09",
+      "prerelease": false
+    }
+  ]
+}
