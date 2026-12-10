@@ -32,11 +32,10 @@ import {
   MAX_EVENT_RANGE_DAYS,
   MAX_FEEDS_PER_USER,
   getHouseholdTimezone,
-  initialFeedSync,
   listVisibleFeeds,
   queryCalendarRange,
+  scheduleFeedSync,
   setHouseholdTimezone,
-  type InitialSyncOutcome,
 } from '../calendar-sync';
 
 const SHARE_MODE = z.enum(['private', 'busy_only', 'family']);
@@ -170,24 +169,11 @@ function feedCount(db: SqliteFacade, userId: string): Promise<number> {
 }
 
 /**
- * The wire shape every sync-bearing response uses. `pending` means the sync is
- * still running in the background (the request returned before the client
- * timeout) — neither success nor failure yet.
+ * The wire shape a sync-bearing response uses while the sync runs in the
+ * background. `pending: true` means neither success nor failure yet — the
+ * client should poll the feed row for the outcome.
  */
-function syncShape(outcome: InitialSyncOutcome): {
-  ok: boolean;
-  pending: boolean;
-  eventCount: number;
-  error: string | null;
-} {
-  if (outcome.pending) return { ok: false, pending: true, eventCount: 0, error: null };
-  return {
-    ok: outcome.result?.ok ?? false,
-    pending: false,
-    eventCount: outcome.result?.eventCount ?? 0,
-    error: outcome.result?.ok ? null : outcome.result?.error ?? 'Sync failed',
-  };
-}
+const PENDING_SYNC = { ok: false, pending: true, eventCount: 0, error: null } as const;
 
 // ── Outbound tokens ─────────────────────────────────────────────────────────
 calendarRoutes.get('/tokens', async (c) => {
@@ -297,13 +283,13 @@ calendarRoutes.post(
       metadata: { name: body.name, shareMode },
     });
 
-    // A slow or very large feed must never hold the response past the client
-    // timeout (axios aborts at 15s), which would make a created feed look like
-    // a failed add. Wait briefly; if the sync is still running, let it finish
-    // in the background and report it as pending so the client can poll the row.
-    const outcome = await initialFeedSync(db, Number(feedId));
+    // A slow fetch or an expensive parse of a large calendar must never hold the
+    // response open (the client aborts at 15s), which would make a created feed
+    // look like a failed add. Kick the first sync off in the background; the
+    // client polls the feed row for the outcome.
+    scheduleFeedSync(db, Number(feedId));
     const feed = (await listVisibleFeeds(db, userId)).find((f) => f.id === feedId) ?? null;
-    return c.json({ feed, sync: syncShape(outcome) }, 201);
+    return c.json({ feed, sync: PENDING_SYNC }, 201);
   },
 );
 
@@ -380,9 +366,10 @@ calendarRoutes.patch(
       metadata: { name: body.name ?? String(existing.name), shareMode },
     });
 
-    let sync: ReturnType<typeof syncShape> | undefined;
+    let sync: typeof PENDING_SYNC | undefined;
     if (urlChanged) {
-      sync = syncShape(await initialFeedSync(db, feedId));
+      scheduleFeedSync(db, feedId);
+      sync = PENDING_SYNC;
     }
 
     const feed = (await listVisibleFeeds(db, userId)).find((f) => f.id === feedId) ?? null;
@@ -428,23 +415,22 @@ calendarRoutes.post('/feeds/:id{[0-9]+}/sync', async (c) => {
     return c.json({ error: 'Please wait a moment before syncing this calendar again' }, 429);
   }
 
-  const result = await initialFeedSync(db, feedId);
+  scheduleFeedSync(db, feedId);
   const fresh = (await listVisibleFeeds(db, userId)).find((f) => f.id === feedId) ?? feed;
-  return c.json({ feed: fresh, sync: syncShape(result) });
+  return c.json({ feed: fresh, sync: PENDING_SYNC });
 });
 
 calendarRoutes.post('/sync', async (c) => {
   const db = c.get('db');
   const userId = c.get('userId');
   const feeds = (await listVisibleFeeds(db, userId)).filter((f) => f.enabled);
-  // Start every sync at once and let them share the same short budget, so the
-  // response cannot be held past the client timeout by one slow calendar.
-  const outcomes = await Promise.all(feeds.map((feed) => initialFeedSync(db, feed.id)));
-  const results = feeds.map((feed, i) => {
-    const shape = syncShape(outcomes[i]!);
-    return { id: feed.id, ok: shape.ok, pending: shape.pending, eventCount: shape.eventCount, error: shape.error };
+  // Kick every enabled feed off and return at once, so one slow calendar cannot
+  // hold the response past the client timeout.
+  for (const feed of feeds) scheduleFeedSync(db, feed.id);
+  return c.json({
+    synced: feeds.length,
+    results: feeds.map((feed) => ({ id: feed.id, ...PENDING_SYNC })),
   });
-  return c.json({ synced: results.length, results });
 });
 
 // ── Unified range ───────────────────────────────────────────────────────────

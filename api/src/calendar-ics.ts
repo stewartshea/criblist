@@ -22,6 +22,8 @@ const MS_PER_DAY = 24 * 60 * 60 * 1000;
 export const DEFAULT_WINDOW_PAST_DAYS = 30;
 export const DEFAULT_WINDOW_FUTURE_DAYS = 180;
 export const DEFAULT_MAX_EVENTS = 2000;
+/** How many VEVENT components to look at before giving up on a feed. */
+export const DEFAULT_MAX_SCAN = 50_000;
 /** A hard per-event iteration cap so a pathological (e.g. secondly) RRULE cannot spin forever. */
 const MAX_ITERATIONS_PER_EVENT = 20_000;
 
@@ -105,6 +107,8 @@ export interface ParseIcsOptions {
   windowPastDays?: number;
   windowFutureDays?: number;
   maxEvents?: number;
+  /** Hard cap on VEVENT components examined, so a huge feed cannot pin the CPU. */
+  maxScan?: number;
 }
 
 function componentStatus(component: ICAL.Component): string {
@@ -185,6 +189,7 @@ export function parseIcsEvents(icsText: string, options: ParseIcsOptions = {}): 
   const windowStart = new Date(now.getTime() - (options.windowPastDays ?? DEFAULT_WINDOW_PAST_DAYS) * MS_PER_DAY);
   const windowEnd = new Date(now.getTime() + (options.windowFutureDays ?? DEFAULT_WINDOW_FUTURE_DAYS) * MS_PER_DAY);
   const maxEvents = options.maxEvents ?? DEFAULT_MAX_EVENTS;
+  const maxScan = options.maxScan ?? DEFAULT_MAX_SCAN;
 
   if (!icsText || !icsText.trim()) return [];
 
@@ -226,8 +231,25 @@ export function parseIcsEvents(icsText: string, options: ParseIcsOptions = {}): 
 
   try {
     const out: ParsedIcsEvent[] = [];
+    let scanned = 0;
     for (const vevent of root.getAllSubcomponents('vevent')) {
       if (out.length >= maxEvents) break;
+      if (++scanned > maxScan) break;
+
+      // Cheap pre-filter: a one-off event clearly outside the window can be
+      // dropped by reading DTSTART/DTEND alone, without paying to construct a
+      // full ICAL.Event for it. A feed with years of single events would
+      // otherwise build (and discard) thousands of them on every sync.
+      const isRecurringComponent = vevent.hasProperty('rrule') || vevent.hasProperty('rdate');
+      if (!isRecurringComponent) {
+        const rawStart = vevent.getFirstPropertyValue('dtstart') as ICAL.Time | null;
+        if (rawStart) {
+          const rawEnd = vevent.getFirstPropertyValue('dtend') as ICAL.Time | null;
+          const rawStartMs = rawStart.toJSDate().getTime();
+          const rawEndMs = rawEnd ? rawEnd.toJSDate().getTime() : rawStartMs;
+          if (rawEndMs < windowStart.getTime() || rawStartMs > windowEnd.getTime()) continue;
+        }
+      }
 
       let event: ICAL.Event;
       try {

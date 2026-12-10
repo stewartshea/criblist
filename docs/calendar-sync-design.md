@@ -174,7 +174,7 @@ Use **`ical.js`** (pure JS, zero transitive dependencies, RFC 5545 compliant) in
 - Iterate `VEVENT` components:
   - Skip `STATUS:CANCELLED`.
   - Respect `TRANSP:TRANSPARENT` → `busy = 0`; default (`OPAQUE`) → `busy = 1`.
-  - Expand recurring events (`RRULE`, `RDATE`, `EXDATE`, `RECURRENCE-ID` overrides) within the rolling window `[now - 30 days, now + 180 days]`, capped at 2,000 total occurrences per feed.
+  - Expand recurring events (`RRULE`, `RDATE`, `EXDATE`, `RECURRENCE-ID` overrides) within the rolling window `[now - 30 days, now + 180 days]`, capped at 2,000 total occurrences per feed. A non-recurring event outside the window is skipped by reading `DTSTART`/`DTEND` alone (no full event object), and the whole scan is capped at 50,000 components, so a feed with years of one-off events cannot pin the CPU.
   - Convert timed event bounds to ISO-8601 UTC strings (`starts_at`, `ends_at`) and derive inclusive `start_date` / `end_date` (`YYYY-MM-DD`) in the household's IANA `timezone` using `Intl.DateTimeFormat`.
   - For all-day events (`isDate === true`), keep exact date values without timezone shift, converting RFC 5545 exclusive `DTEND` to inclusive `end_date`.
 - On sync, replace a feed's cached rows atomically inside a single SQLite transaction (`DELETE FROM calendar_events WHERE feed_id = ?` + batch `INSERT`).
@@ -222,7 +222,7 @@ All mutating bodies are validated with Zod (`@hono/zod-validator`), parameterize
   - `DELETE /api/v1/calendars/tokens/:id` → `200 { message }`
 - **Inbound external calendar feeds:**
   - `GET /api/v1/calendars/feeds` → `{ feeds: CalendarFeedView[], timezone: string }`
-  - `POST /api/v1/calendars/feeds` `{ name, url, color?, shareMode? }` → validates URL (SSRF check), creates the row, then runs the first sync with a short **budget** (default 3 s, `CALENDAR_INITIAL_SYNC_BUDGET_MS`). It returns `201 { feed, sync: { ok, pending, eventCount, error } }`: if the sync settles inside the budget, `sync` carries the real result; if not, `pending: true` is returned and the sync keeps running in the background. The response therefore never blocks past the client timeout (~15 s) on a slow or large feed — the client polls the feed row for the outcome. `POST /feeds/:id/sync` and `POST /sync` use the same bounded shape.
+  - `POST /api/v1/calendars/feeds` `{ name, url, color?, shareMode? }` → validates URL (SSRF check), creates the row, and returns `201 { feed, sync: { ok: false, pending: true, eventCount: 0, error: null } }` **at once**. The first sync is kicked off in the background (after the response is handed back) so a slow fetch **or a large synchronous parse** can never hold the request open past the client timeout (~15 s) and make a created feed look like a failed add. The client polls the feed row (`last_synced_at` / `last_error`) for the outcome. `POST /feeds/:id/sync` and `POST /sync` return the same `pending` shape after scheduling their syncs.
   - `PATCH /api/v1/calendars/feeds/:id` `{ name?, url?, color?, shareMode?, enabled? }` (owner-only; if `url` changes, clears `etag`/`last_modified` and re-syncs)
   - `DELETE /api/v1/calendars/feeds/:id` (owner-only; cascades `calendar_events`)
   - `POST /api/v1/calendars/feeds/:id/sync` (any caller who can see the feed; rate-limited to 1 manual sync per 15s per feed)

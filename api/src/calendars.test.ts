@@ -208,6 +208,30 @@ async function seedEvent(
   });
 }
 
+/**
+ * Poll a feed row until `predicate` is satisfied (or the timeout elapses), so a
+ * test can assert the eventual outcome of a fire-and-forget sync.
+ */
+async function waitForFeed(
+  db: any,
+  feedId: number,
+  predicate: (row: Record<string, any>) => boolean,
+  timeoutMs = 5000,
+): Promise<Record<string, any> | undefined> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const row = (
+      await db.execute({
+        sql: 'SELECT last_synced_at, last_error, consecutive_errors, etag, url FROM calendar_feeds WHERE id = ?',
+        args: [feedId],
+      })
+    ).rows[0] as Record<string, any> | undefined;
+    if (row && predicate(row)) return row;
+    if (Date.now() > deadline) return row;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
 describe('calendar sync backend', () => {
   beforeAll(async () => {
     const regA = await register('cal-owner@example.com', 'Olivia', 'Owner');
@@ -899,105 +923,99 @@ describe('calendar sync backend', () => {
 
   // ── Feed sync ─────────────────────────────────────────────────────────────
   describe('feed sync', () => {
-    it('creates a feed, runs an initial sync, and caches parsed events', async () => {
+    it('creates a feed, returns at once, and caches parsed events in the background', async () => {
       fetchHandler = async () => new Response(SYNC_ICS, { status: 200, headers: { etag: '"v1"' } });
       const res = await req('POST', '/api/v1/calendars/feeds', {
         token: A.token,
         body: { name: 'Work', url: 'https://cal.example.com/work.ics', shareMode: 'busy_only' },
       });
+      // The response returns before the sync completes; the feed is created.
       expect(res.status).toBe(201);
-      expect(res.body.sync.ok).toBe(true);
-      expect(res.body.sync.eventCount).toBe(2);
-      expect(res.body.sync.error).toBeNull();
+      expect(res.body.sync.pending).toBe(true);
       expect(res.body.feed.url).toBe('https://cal.example.com/work.ics');
       created.workFeedId = res.body.feed.id;
 
       const db = getFamilyClient(A.familyId);
+      const feed = await waitForFeed(db, created.workFeedId, (r) => Boolean(r.last_synced_at));
+      expect(feed?.etag).toBe('"v1"');
+      expect(feed?.last_error ?? null).toBeNull();
+
       const rows = await db.execute({
         sql: 'SELECT COUNT(*) AS n FROM calendar_events WHERE feed_id = ?',
         args: [created.workFeedId],
       });
       expect(Number((rows.rows[0] as any).n)).toBe(2);
-      const feed = (
-        await db.execute({ sql: 'SELECT etag, last_synced_at FROM calendar_feeds WHERE id = ?', args: [created.workFeedId] })
-      ).rows[0] as any;
-      expect(feed.etag).toBe('"v1"');
-      expect(feed.last_synced_at).toBeTruthy();
     });
 
     it('keeps cached rows on a 304 and resets error state on success', async () => {
+      const db = getFamilyClient(A.familyId);
+      // Give the row a stale error so the reset is observable.
+      await db.execute({
+        sql: "UPDATE calendar_feeds SET last_error = 'stale', consecutive_errors = 3 WHERE id = ?",
+        args: [created.workFeedId],
+      });
+
       fetchHandler = async () => new Response(null, { status: 304 });
       const res = await req('POST', `/api/v1/calendars/feeds/${created.workFeedId}/sync`, { token: A.token });
       expect(res.status).toBe(200);
-      expect(res.body.sync.ok).toBe(true);
-      expect(res.body.sync.eventCount).toBe(2);
+      expect(res.body.sync.pending).toBe(true);
 
-      const db = getFamilyClient(A.familyId);
-      const feed = (
-        await db.execute({
-          sql: 'SELECT last_error, consecutive_errors FROM calendar_feeds WHERE id = ?',
-          args: [created.workFeedId],
-        })
-      ).rows[0] as any;
-      expect(feed.last_error).toBeNull();
-      expect(Number(feed.consecutive_errors)).toBe(0);
+      const feed = await waitForFeed(
+        db,
+        created.workFeedId,
+        (r) => r.last_error === null && Number(r.consecutive_errors) === 0,
+      );
+      expect(feed?.last_error ?? null).toBeNull();
+      expect(Number(feed?.consecutive_errors)).toBe(0);
+      // The cached events from the initial sync are untouched.
+      const rows = await db.execute({
+        sql: 'SELECT COUNT(*) AS n FROM calendar_events WHERE feed_id = ?',
+        args: [created.workFeedId],
+      });
+      expect(Number((rows.rows[0] as any).n)).toBe(2);
     });
 
     it('records a sanitised error and increments consecutive_errors on failure', async () => {
+      const db = getFamilyClient(A.familyId);
       fetchHandler = async () => {
         throw new Error('network down');
       };
       const res = await req('POST', `/api/v1/calendars/feeds/${created.workFeedId}/sync`, { token: A.token });
       expect(res.status).toBe(200);
-      expect(res.body.sync.ok).toBe(false);
-      expect(res.body.sync.error).toBeTruthy();
-      expect(res.body.sync.error).not.toContain('cal.example.com');
+      expect(res.body.sync.pending).toBe(true);
 
-      const db = getFamilyClient(A.familyId);
-      const feed = (
-        await db.execute({
-          sql: 'SELECT last_error, consecutive_errors, url FROM calendar_feeds WHERE id = ?',
-          args: [created.workFeedId],
-        })
-      ).rows[0] as any;
-      expect(feed.last_error).toBeTruthy();
-      expect(Number(feed.consecutive_errors)).toBe(1);
+      const feed = await waitForFeed(db, created.workFeedId, (r) => Number(r.consecutive_errors) >= 1);
+      expect(feed?.last_error).toBeTruthy();
+      // The sanitised message never leaks the feed's host.
+      expect(String(feed?.last_error)).not.toContain('cal.example.com');
       // The stored URL is untouched even though the error is recorded.
-      expect(feed.url).toBe('https://cal.example.com/work.ics');
+      expect(feed?.url).toBe('https://cal.example.com/work.ics');
     });
 
-    it('returns a pending sync without blocking on a slow first fetch', async () => {
-      const prev = process.env.CALENDAR_INITIAL_SYNC_BUDGET_MS;
-      process.env.CALENDAR_INITIAL_SYNC_BUDGET_MS = '20';
-      try {
-        fetchHandler = async () =>
-          new Promise<Response>((resolve) =>
-            setTimeout(() => resolve(new Response(SYNC_ICS, { status: 200 })), 150),
-          );
-        const started = Date.now();
-        const res = await req('POST', '/api/v1/calendars/feeds', {
-          token: D.token,
-          body: { name: 'Slow', url: 'https://cal.example.com/slow.ics' },
-        });
-        expect(res.status).toBe(201);
-        expect(res.body.sync.pending).toBe(true);
-        expect(res.body.sync.ok).toBe(false);
-        expect(res.body.feed).toBeTruthy();
-        // The response returned well before the slow fetch completed.
-        expect(Date.now() - started).toBeLessThan(150);
+    it('returns immediately on a slow fetch and still syncs in the background', async () => {
+      fetchHandler = async () =>
+        new Promise<Response>((resolve) =>
+          setTimeout(() => resolve(new Response(SYNC_ICS, { status: 200 })), 150),
+        );
+      const started = Date.now();
+      const res = await req('POST', '/api/v1/calendars/feeds', {
+        token: D.token,
+        body: { name: 'Slow', url: 'https://cal.example.com/slow.ics' },
+      });
+      expect(res.status).toBe(201);
+      expect(res.body.sync.pending).toBe(true);
+      expect(res.body.feed).toBeTruthy();
+      // The response returned well before the slow fetch completed.
+      expect(Date.now() - started).toBeLessThan(120);
 
-        // The background sync still finishes and caches its events.
-        const db = getFamilyClient(D.familyId);
-        await new Promise((resolve) => setTimeout(resolve, 300));
-        const rows = await db.execute({
-          sql: 'SELECT COUNT(*) AS n FROM calendar_events WHERE feed_id = ?',
-          args: [res.body.feed.id],
-        });
-        expect(Number((rows.rows[0] as any).n)).toBe(2);
-      } finally {
-        if (prev === undefined) delete process.env.CALENDAR_INITIAL_SYNC_BUDGET_MS;
-        else process.env.CALENDAR_INITIAL_SYNC_BUDGET_MS = prev;
-      }
+      // The background sync still finishes and caches its events.
+      const db = getFamilyClient(D.familyId);
+      await waitForFeed(db, res.body.feed.id, (r) => Boolean(r.last_synced_at));
+      const rows = await db.execute({
+        sql: 'SELECT COUNT(*) AS n FROM calendar_events WHERE feed_id = ?',
+        args: [res.body.feed.id],
+      });
+      expect(Number((rows.rows[0] as any).n)).toBe(2);
     });
 
     it('enforces the per-user feed cap', async () => {
@@ -1027,6 +1045,9 @@ describe('calendar sync backend', () => {
       const soloFeedId = createdFeed.body.feed.id;
 
       const db = getFamilyClient(C.familyId);
+      // Let the fire-and-forget first sync settle before forcing backoff state,
+      // so it cannot overwrite consecutive_errors after we set it.
+      await waitForFeed(db, soloFeedId, (r) => Boolean(r.last_synced_at));
       await db.execute({
         sql: 'UPDATE calendar_feeds SET consecutive_errors = 4, updated_at = ? WHERE id = ?',
         args: [new Date().toISOString(), soloFeedId],

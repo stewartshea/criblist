@@ -275,51 +275,24 @@ async function runSyncFeed(
 }
 
 /**
- * How long "Add calendar" waits for the first sync before returning. A slow or
- * large feed must never hold the HTTP response past the client timeout (axios
- * aborts at 15s) and make a created feed look like a failed add; past the
- * budget the sync continues in the background and the client polls the row.
+ * Start a feed's sync *after* the current request has been handed back, so a
+ * slow fetch — or, more importantly, an expensive synchronous parse of a large
+ * calendar — can never hold the HTTP response open (the client aborts at 15s)
+ * or make a created feed look like a failed add.
+ *
+ * The work is de-duplicated against the scheduled sweep by `syncFeed`, and the
+ * client polls the feed row (`last_synced_at` / `last_error`) for the outcome.
  */
-export const DEFAULT_INITIAL_SYNC_BUDGET_MS = 3000;
-
-export function initialSyncBudgetMs(): number {
-  const raw = process.env.CALENDAR_INITIAL_SYNC_BUDGET_MS;
-  if (raw === undefined || raw.trim() === '') return DEFAULT_INITIAL_SYNC_BUDGET_MS;
-  const n = Number(raw);
-  return Number.isFinite(n) && n >= 0 ? n : DEFAULT_INITIAL_SYNC_BUDGET_MS;
-}
-
-export interface InitialSyncOutcome {
-  /** The completed sync, or null when it is still running in the background. */
-  result: SyncFeedResult | null;
-  /** True when the budget elapsed and the sync is continuing in the background. */
-  pending: boolean;
-}
-
-/**
- * Start a feed's first sync and wait at most `budgetMs`. If it finishes in time
- * the real result is returned; otherwise the sync keeps running (never lost)
- * and `pending: true` is returned immediately.
- */
-export async function initialFeedSync(
-  db: SqliteFacade,
-  feedId: number,
-  budgetMs: number = initialSyncBudgetMs(),
-): Promise<InitialSyncOutcome> {
-  const run = syncFeed(db, feedId);
-  // The background continuation must never surface as an unhandled rejection.
-  void run.catch(() => {});
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const pending = new Promise<'pending'>((resolve) => {
-    timer = setTimeout(() => resolve('pending'), budgetMs);
+export function scheduleFeedSync(db: SqliteFacade, feedId: number): void {
+  setImmediate(() => {
+    void syncFeed(db, feedId).catch((error) => {
+      log.warn('calendar feed sync rejected', {
+        event: 'calendar_sync_rejected',
+        feedId,
+        err: error,
+      });
+    });
   });
-  try {
-    const outcome = await Promise.race([run, pending]);
-    if (outcome === 'pending') return { result: null, pending: true };
-    return { result: outcome, pending: false };
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
 }
 
 /** The configured background interval, in minutes. 0 disables polling. */
