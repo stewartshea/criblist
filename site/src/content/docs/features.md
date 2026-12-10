@@ -157,6 +157,36 @@ delete tool; deletes are out of scope for the agent surface.
 See [Agent access (MCP) →](reference/agent-access/) for the endpoint, the
 config, and the tool list.
 
+## Shared calendar & ICS sync
+
+Calendars rarely live in one app, so CribList speaks the one standard every app
+already understands: **iCalendar (`.ics`)**. No OAuth app to register, no cloud
+console setup, and no third party in the middle — the feeds live inside your
+family's own encrypted database.
+
+- **Inbound ICS aggregation** — paste any `.ics` or `webcal://` link (Google
+  Calendar's secret address, a published Outlook.com calendar, an iCloud public
+  calendar, or a school or sports feed) and its events appear on a single shared
+  calendar. Each feed carries a **share mode**: **Private** (only you), **Busy
+  only** (the household sees free/busy times, with titles, locations, and
+  descriptions stripped in the API — the right default for work calendars), or
+  **Family** (full details). Your secret ICS URL is encrypted at rest and never
+  shown to other members.
+- **Outbound `.ics` task feeds** — generate a secret, revocable subscription
+  link and subscribe to it from Google Calendar, Outlook.com, or Apple Calendar,
+  so the tasks due in CribList show up where you already look. Scope it to all
+  your visible tasks, family shared tasks only, or just what is assigned to you.
+- **A shared Calendar view** — every visible family feed and every due task on
+  one surface, in **Month**, **Week**, or **Agenda** layout, with an **Open days**
+  highlight for spotting the days nobody is busy.
+- **Due-date availability hints** — the task drawer's due-date picker shows the
+  household's free/busy state for the selected day and a mini-month you can pick
+  a free date from, without ever exposing a private calendar's titles.
+
+Calendar events pulled in from outside are **read-only** in CribList, and sync is
+periodic rather than instant; see [Calendars →](guides/calendars/) for setup, the
+share modes, and honest refresh-timing expectations.
+
 ## Themes, roles, and the rest
 
 - **Export / restore** — move a whole family's dataset as JSON, owner/admin

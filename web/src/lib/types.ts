@@ -39,6 +39,8 @@ export interface Family {
 	trashCount?: number;
 	/** Custom templates visible to this account, for the sidebar badge. */
 	templateCount?: number;
+	/** The household's IANA timezone (see `GET /api/v1/bootstrap`). */
+	timezone?: string;
 }
 
 export interface TrashItem {
@@ -82,7 +84,8 @@ export type ActivityEntityType =
 	| 'invitation'
 	| 'household'
 	| 'family'
-	| 'template';
+	| 'template'
+	| 'calendar';
 
 /** One entry in the family activity stream (see `api/src/activity.ts`). */
 export interface ActivityEvent {
@@ -105,6 +108,108 @@ export interface ActivityPage {
 	/** The id to pass as `before` for the next page, or null at the end. */
 	nextCursor: number | null;
 	hasMore: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Calendar sync (Phase 1) — inbound ICS feeds, outbound tokens, unified range.
+// Mirrors api/src/calendar-sync.ts and api/src/calendar-tokens.ts.
+// ---------------------------------------------------------------------------
+
+/** How much of an inbound feed is shared with other household members. */
+export type CalendarShareMode = 'private' | 'busy_only' | 'family';
+
+/** Which tasks an outbound subscription link exports. */
+export type CalendarTokenScope = 'all' | 'family' | 'assigned';
+
+/** A pending one of these is a secret subscription link the user can revoke. */
+export interface CalendarTokenSummary {
+	id: string;
+	name: string | null;
+	scope: CalendarTokenScope;
+	includeCompleted: boolean;
+	/** First few characters of the plaintext, safe to display in a listing. */
+	tokenPrefix: string;
+	createdAt: string;
+	lastUsedAt: string | null;
+}
+
+/** One connected external calendar. `url` is a bearer secret: owner-only. */
+export interface CalendarFeedView {
+	id: number;
+	ownerUserId: string;
+	ownerName: string;
+	ownerColor: string | null;
+	name: string;
+	/** Only ever non-null for the feed's owner. */
+	url: string | null;
+	color: string | null;
+	shareMode: CalendarShareMode;
+	enabled: boolean;
+	lastSyncedAt: string | null;
+	lastError: string | null;
+	consecutiveErrors: number;
+	isOwner: boolean;
+	createdAt: string | null;
+	updatedAt: string | null;
+}
+
+/** One expanded occurrence from a connected feed, privacy-filtered by the API. */
+export interface CalendarEventItem {
+	id: number;
+	feedId: number;
+	feedName: string;
+	feedColor: string | null;
+	ownerUserId: string;
+	ownerName: string;
+	ownerColor: string | null;
+	uid: string;
+	title: string;
+	location: string | null;
+	description: string | null;
+	startsAt: string;
+	endsAt: string;
+	startDate: string;
+	endDate: string;
+	allDay: boolean;
+	status: string;
+	/** False for a `TRANSP:TRANSPARENT` event (does not block free time). */
+	busy: boolean;
+	/** True when a non-owner sees a `busy_only` feed: title/location are hidden. */
+	redacted: boolean;
+}
+
+/** A CribList task with a due date, as returned in the unified range. */
+export interface CalendarTaskItem {
+	id: number;
+	title: string;
+	dueDate: string;
+	completed: boolean;
+	priority: Priority;
+	visibility: Visibility;
+	ownerUserId: string;
+	assignedToUserId: string | null;
+	listId: number | null;
+	projectId: number | null;
+	containerTitle: string | null;
+}
+
+/** Per-day busy/event/task counts and the members contributing busy events. */
+export interface DayAvailability {
+	busyCount: number;
+	eventCount: number;
+	taskCount: number;
+	busyMembers: Array<{ userId: string; name: string; color: string | null; count: number }>;
+}
+
+/** The unified calendar read: feed metadata, events, due tasks, and availability. */
+export interface CalendarRangeResponse {
+	from: string;
+	to: string;
+	timezone: string;
+	feeds: CalendarFeedView[];
+	events: CalendarEventItem[];
+	tasks: CalendarTaskItem[];
+	availability: Record<string, DayAvailability>;
 }
 
 export interface Member {

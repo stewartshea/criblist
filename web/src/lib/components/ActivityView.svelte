@@ -8,6 +8,7 @@
 	import { onMount, onDestroy } from 'svelte';
 	import {
 		CheckSquare,
+		CalendarDays,
 		Database,
 		FolderKanban,
 		History,
@@ -40,7 +41,8 @@
 		household: Settings2,
 		family: Database,
 		column: ListChecks,
-		template: LayoutTemplate
+		template: LayoutTemplate,
+		calendar: CalendarDays
 	};
 
 	const FILTERS: { value: '' | ActivityEntityType; label: string }[] = [
@@ -50,6 +52,7 @@
 		{ value: 'project', label: 'Projects' },
 		{ value: 'list', label: 'Lists' },
 		{ value: 'template', label: 'Templates' },
+		{ value: 'calendar', label: 'Calendars' },
 		{ value: 'member', label: 'Members' },
 		{ value: 'household', label: 'Settings' }
 	];

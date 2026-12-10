@@ -11,7 +11,8 @@ export type Selection =
 	| { kind: 'search' }
 	| { kind: 'trash' }
 	| { kind: 'activity' }
-	| { kind: 'templates' };
+	| { kind: 'templates' }
+	| { kind: 'calendar' };
 
 export interface CreateDefaults {
 	kind: ContainerKind;
@@ -190,6 +191,18 @@ export const uiActions = {
 				selection: { kind: 'search' as const },
 				searchQuery: initialQuery !== undefined ? initialQuery : s.searchQuery,
 				searchFocusAt: s.searchFocusAt + 1,
+				mobileNavOpen: false,
+				wideView: false
+			};
+			persist(next);
+			return next;
+		});
+	},
+	selectCalendar() {
+		uiStore.update((s) => {
+			const next = {
+				...s,
+				selection: { kind: 'calendar' as const },
 				mobileNavOpen: false,
 				wideView: false
 			};

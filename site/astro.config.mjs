@@ -107,6 +107,7 @@ export default defineConfig({
 					label: 'Guides',
 					items: [
 						{ label: 'User guide', slug: 'guides/user-guide' },
+						{ label: 'Calendars', slug: 'guides/calendars' },
 						{ label: 'Backup & restore', slug: 'guides/backup-and-restore' },
 						{ label: 'Reverse proxy & TLS', slug: 'guides/reverse-proxy-and-tls' },
 						{ label: 'Kubernetes', slug: 'guides/kubernetes' },

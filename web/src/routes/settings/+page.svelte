@@ -2,14 +2,21 @@
 	import { onMount } from 'svelte';
 	import { browser } from '$app/environment';
 	import { goto } from '$app/navigation';
-	import { familiesAPI, flushOutbox, refreshOutboxCount, outboxCount, mcpTokensAPI } from '$lib/api';
+	import { familiesAPI, flushOutbox, refreshOutboxCount, outboxCount, mcpTokensAPI, calendarsAPI } from '$lib/api';
 	import { appStore, loadApp, resetApp } from '$lib/stores/app';
+	import { calendarActions } from '$lib/stores/calendar';
 	import { authActions } from '$lib/stores/auth';
 	import { notify, fail } from '$lib/stores/feedback';
 	import ThemePicker from '$lib/components/ThemePicker.svelte';
 	import AdminPanel from '$lib/components/AdminPanel.svelte';
-	import { Copy, LogOut, RefreshCw, Mail, UserPlus, Check, KeyRound, Trash2, Shield, DatabaseBackup, Upload } from 'lucide-svelte';
+	import { Copy, LogOut, RefreshCw, Mail, UserPlus, Check, KeyRound, Trash2, Shield, DatabaseBackup, Upload, CalendarDays, Plus, Link2 } from 'lucide-svelte';
 	import type { Invitation, McpToken } from '$lib/api';
+	import type {
+		CalendarFeedView,
+		CalendarShareMode,
+		CalendarTokenScope,
+		CalendarTokenSummary
+	} from '$lib/types';
 
 	let invitations: Invitation[] = [];
 	let canManage = true;
@@ -33,6 +40,270 @@
 	// ── Data (export / restore) ──────────────────────────────────────────────
 	let exporting = false;
 	let restoring = false;
+
+	// ── Calendars ────────────────────────────────────────────────────────────
+	const COLOR_OPTIONS: { value: string; label: string; swatch: string }[] = [
+		{ value: 'primary', label: 'Primary', swatch: 'bg-primary' },
+		{ value: 'accent', label: 'Accent', swatch: 'bg-accent' },
+		{ value: 'ok', label: 'Green', swatch: 'bg-ok-line' },
+		{ value: 'danger', label: 'Red', swatch: 'bg-danger-line' },
+		{ value: 'ink', label: 'Ink', swatch: 'bg-ink' }
+	];
+	const FEED_DOT: Record<string, string> = {
+		primary: 'bg-primary',
+		accent: 'bg-accent',
+		ok: 'bg-ok-line',
+		danger: 'bg-danger-line',
+		ink: 'bg-ink'
+	};
+	const SHARE_MODE_OPTIONS: { value: CalendarShareMode; label: string }[] = [
+		{ value: 'busy_only', label: 'Busy only — show free/busy times' },
+		{ value: 'family', label: 'Shared with family — full details' },
+		{ value: 'private', label: 'Private — only me' }
+	];
+	const TOKEN_SCOPE_OPTIONS: { value: CalendarTokenScope; label: string }[] = [
+		{ value: 'all', label: 'All my visible tasks' },
+		{ value: 'family', label: 'Family shared tasks only' },
+		{ value: 'assigned', label: 'Assigned to me' }
+	];
+	// A pragmatic list of common IANA zones; the current saved value and the
+	// browser's own zone are always merged in below.
+	const COMMON_TIMEZONES = [
+		'UTC',
+		'Africa/Johannesburg',
+		'America/Anchorage',
+		'America/Chicago',
+		'America/Denver',
+		'America/Los_Angeles',
+		'America/Mexico_City',
+		'America/New_York',
+		'America/Phoenix',
+		'America/Sao_Paulo',
+		'America/Toronto',
+		'America/Vancouver',
+		'Asia/Dubai',
+		'Asia/Hong_Kong',
+		'Asia/Kolkata',
+		'Asia/Shanghai',
+		'Asia/Singapore',
+		'Asia/Tokyo',
+		'Australia/Perth',
+		'Australia/Sydney',
+		'Europe/Amsterdam',
+		'Europe/Berlin',
+		'Europe/Dublin',
+		'Europe/Lisbon',
+		'Europe/London',
+		'Europe/Madrid',
+		'Europe/Paris',
+		'Europe/Rome',
+		'Europe/Stockholm',
+		'Pacific/Auckland'
+	];
+
+	let calendarFeeds: CalendarFeedView[] = [];
+	let calendarTokens: CalendarTokenSummary[] = [];
+	let feedName = '';
+	let feedUrl = '';
+	let feedColor: string | null = null;
+	let feedShareMode: CalendarShareMode = 'busy_only';
+	let addingFeed = false;
+	let syncingFeedId: number | null = null;
+	let selectedTimezone = '';
+	let savingTimezone = false;
+	let tokenLabel = '';
+	let tokenScope: CalendarTokenScope = 'all';
+	let tokenIncludeCompleted = false;
+	let creatingToken = false;
+	let newCalendarToken: { token: string; feedUrl: string } | null = null;
+	let copiedCalendarLink = false;
+
+	$: ownFeeds = calendarFeeds.filter((f) => f.isOwner);
+	$: sharedFeeds = calendarFeeds.filter((f) => !f.isOwner);
+	$: timezoneOptions = buildTimezoneOptions(selectedTimezone || $appStore.family?.timezone || 'UTC');
+
+	function buildTimezoneOptions(current: string): string[] {
+		const set = new Set<string>(COMMON_TIMEZONES);
+		if (current) set.add(current);
+		if (browser) {
+			const local = Intl.DateTimeFormat().resolvedOptions().timeZone;
+			if (local) set.add(local);
+		}
+		return [...set].sort();
+	}
+	function feedDot(color: string | null): string {
+		return (color && FEED_DOT[color]) || 'bg-primary';
+	}
+	function shareModeLabel(mode: CalendarShareMode): string {
+		if (mode === 'family') return 'Family';
+		if (mode === 'busy_only') return 'Busy only';
+		return 'Private';
+	}
+	function calendarScopeLabel(token: CalendarTokenSummary): string {
+		if (token.scope === 'family') return 'Family shared';
+		if (token.scope === 'assigned') return 'Assigned to me';
+		return 'All my visible tasks';
+	}
+	function calError(err: unknown, fallback: string): string {
+		const e = err as { response?: { data?: { error?: string } } };
+		return e.response?.data?.error || fallback;
+	}
+
+	async function loadCalendars() {
+		try {
+			const data = await calendarsAPI.feeds();
+			calendarFeeds = data.feeds;
+			selectedTimezone = selectedTimezone || $appStore.family?.timezone || data.timezone || 'UTC';
+		} catch {
+			calendarFeeds = [];
+		}
+		try {
+			calendarTokens = await calendarsAPI.listTokens();
+		} catch {
+			calendarTokens = [];
+		}
+	}
+
+	async function saveTimezone() {
+		if (!selectedTimezone) return;
+		savingTimezone = true;
+		try {
+			const { timezone } = await calendarsAPI.setTimezone(selectedTimezone);
+			appStore.update((s) => ({
+				...s,
+				family: s.family ? { ...s.family, timezone } : s.family
+			}));
+			notify(`Household timezone set to ${timezone}.`);
+			void calendarActions.refresh();
+		} catch (err) {
+			fail(calError(err, 'Could not save the timezone.'));
+		} finally {
+			savingTimezone = false;
+		}
+	}
+
+	function useBrowserTimezone() {
+		if (!browser) return;
+		const local = Intl.DateTimeFormat().resolvedOptions().timeZone;
+		if (!local) return;
+		selectedTimezone = local;
+		void saveTimezone();
+	}
+
+	async function addFeed(event: SubmitEvent) {
+		event.preventDefault();
+		if (!feedName.trim() || !feedUrl.trim() || addingFeed) return;
+		addingFeed = true;
+		try {
+			const res = await calendarsAPI.createFeed({
+				name: feedName.trim(),
+				url: feedUrl.trim(),
+				color: feedColor,
+				shareMode: feedShareMode
+			});
+			feedName = '';
+			feedUrl = '';
+			feedColor = null;
+			feedShareMode = 'busy_only';
+			await loadCalendars();
+			void calendarActions.refresh();
+			if (res.sync?.ok) {
+				notify(
+					`Connected “${res.feed.name}” — ${res.sync.eventCount} event${res.sync.eventCount === 1 ? '' : 's'} synced.`
+				);
+			} else {
+				fail(res.sync?.error || 'Connected, but the first sync failed.');
+			}
+		} catch (err) {
+			fail(calError(err, 'Could not add that calendar.'));
+		} finally {
+			addingFeed = false;
+		}
+	}
+
+	async function updateFeedShareMode(feed: CalendarFeedView, value: string) {
+		try {
+			const res = await calendarsAPI.updateFeed(feed.id, {
+				shareMode: value as CalendarShareMode
+			});
+			calendarFeeds = calendarFeeds.map((f) => (f.id === feed.id ? res.feed : f));
+			notify('Share mode updated.');
+			void calendarActions.refresh();
+		} catch (err) {
+			fail(calError(err, 'Could not update the share mode.'));
+		}
+	}
+
+	async function syncFeedNow(id: number) {
+		syncingFeedId = id;
+		try {
+			const res = await calendarsAPI.syncFeed(id);
+			await loadCalendars();
+			void calendarActions.refresh();
+			if (res.sync.error) fail(res.sync.error);
+			else notify(`Synced — ${res.sync.eventCount} event${res.sync.eventCount === 1 ? '' : 's'}.`);
+		} catch (err) {
+			fail(calError(err, 'Could not sync that calendar.'));
+		} finally {
+			syncingFeedId = null;
+		}
+	}
+
+	async function removeFeed(feed: CalendarFeedView) {
+		if (!browser) return;
+		if (!window.confirm(`Remove “${feed.name}”? Its cached events are deleted.`)) return;
+		try {
+			await calendarsAPI.removeFeed(feed.id);
+			calendarFeeds = calendarFeeds.filter((f) => f.id !== feed.id);
+			notify('Calendar removed.');
+			void calendarActions.refresh();
+		} catch (err) {
+			fail(calError(err, 'Could not remove that calendar.'));
+		}
+	}
+
+	async function createCalendarToken(event: SubmitEvent) {
+		event.preventDefault();
+		if (creatingToken) return;
+		creatingToken = true;
+		try {
+			const res = await calendarsAPI.createToken({
+				name: tokenLabel.trim() || undefined,
+				scope: tokenScope,
+				includeCompleted: tokenIncludeCompleted
+			});
+			newCalendarToken = { token: res.token, feedUrl: res.feedUrl };
+			tokenLabel = '';
+			await loadCalendars();
+			notify('Subscription link created — copy it now, it is shown once.');
+		} catch (err) {
+			fail(calError(err, 'Could not create the subscription link.'));
+		} finally {
+			creatingToken = false;
+		}
+	}
+
+	async function revokeCalendarToken(id: string) {
+		try {
+			await calendarsAPI.revokeToken(id);
+			if (newCalendarToken) newCalendarToken = null;
+			await loadCalendars();
+			notify('Subscription link revoked.');
+		} catch (err) {
+			fail(calError(err, 'Could not revoke the link.'));
+		}
+	}
+
+	async function copyCalendarLink() {
+		if (!browser || !newCalendarToken) return;
+		try {
+			await navigator.clipboard.writeText(newCalendarToken.feedUrl);
+			copiedCalendarLink = true;
+			setTimeout(() => (copiedCalendarLink = false), 1500);
+		} catch {
+			fail('Could not copy to the clipboard.');
+		}
+	}
 
 	$: mcpOrigin = browser ? window.location.origin : 'http://localhost:3011';
 	$: mcpConfig = newToken
@@ -249,6 +520,7 @@
 		refreshOutboxCount();
 		void loadInvitations();
 		void loadMcpTokens();
+		void loadCalendars();
 	});
 
 	const card = 'rounded-2xl border border-line-soft bg-surface p-5 shadow-sm';
@@ -428,6 +700,294 @@
 		{:else}
 			<p class="mt-4 text-sm text-ink-soft">No tokens yet. Create one to connect an agent.</p>
 		{/if}
+	</section>
+
+	<section class={card} id="calendars">
+		<h2 class="mb-1 flex items-center gap-2 font-display text-lg font-semibold text-ink">
+			<CalendarDays size={18} strokeWidth={2.4} /> Calendars
+		</h2>
+		<p class="mb-4 text-sm text-ink-soft">
+			See the whole household&rsquo;s schedule in one place, and subscribe to your CribList due dates from
+			Google, Hotmail / Outlook.com, or Apple Calendar. Connected feeds refresh every 15 minutes — no OAuth
+			setup required.
+		</p>
+
+		<!-- Household timezone -->
+		<div class="rounded-xl border border-line-soft p-3">
+			<label class={label} for="household-timezone">Household timezone</label>
+			<div class="flex flex-col gap-2 sm:flex-row">
+				<select id="household-timezone" class={field} bind:value={selectedTimezone}>
+					{#each timezoneOptions as tz (tz)}
+						<option value={tz}>{tz}</option>
+					{/each}
+				</select>
+				<div class="flex shrink-0 flex-wrap gap-2">
+					<button
+						type="button"
+						class="inline-flex h-9 items-center rounded-lg border border-line px-3 text-sm font-semibold text-ink hover:bg-surface2 disabled:opacity-50"
+						on:click={saveTimezone}
+						disabled={savingTimezone}
+						>Save</button
+					>
+					<button
+						type="button"
+						class="inline-flex h-9 items-center rounded-lg border border-line px-3 text-sm font-semibold text-ink-soft hover:text-ink"
+						on:click={useBrowserTimezone}
+						>Use my browser timezone</button
+					>
+				</div>
+			</div>
+			<p class="mt-2 text-xs text-ink-soft">
+				Events are expanded and grouped per day in this timezone.
+			</p>
+		</div>
+
+		<!-- Connected calendars (inbound ICS) -->
+		<div class="mt-5">
+			<h3 class="mb-2 flex items-center gap-2 font-display text-base font-semibold text-ink">
+				<CalendarDays size={16} strokeWidth={2.2} /> Connected calendars
+			</h3>
+			<form class="space-y-3 rounded-xl border border-line-soft p-3" on:submit={addFeed}>
+				<input
+					class={field}
+					bind:value={feedName}
+					placeholder="Calendar name (e.g. Family)"
+					aria-label="Calendar name"
+				/>
+				<input
+					class={field}
+					bind:value={feedUrl}
+					placeholder="https://… or webcal://…"
+					aria-label="ICS URL"
+				/>
+				<div class="flex flex-wrap items-center gap-3">
+					<div class="flex flex-wrap items-center gap-1.5">
+						<button
+							type="button"
+							class="h-9 rounded-full border px-3 text-xs font-semibold {feedColor === null
+								? 'border-accent bg-accent-soft text-ink'
+								: 'border-line-soft text-ink-soft'}"
+							on:click={() => (feedColor = null)}>None</button
+						>
+						{#each COLOR_OPTIONS as opt (opt.value)}
+							<button
+								type="button"
+								class="h-9 w-9 rounded-full border-2 {feedColor === opt.value
+									? 'border-ink'
+									: 'border-transparent'} {opt.swatch}"
+								aria-label={opt.label}
+								aria-pressed={feedColor === opt.value}
+								on:click={() => (feedColor = opt.value)}
+							></button>
+						{/each}
+					</div>
+					<label class="sr-only" for="feed-add-share">Share mode</label>
+					<select
+						id="feed-add-share"
+						class="h-9 rounded-lg border border-line bg-surface px-2 text-sm text-ink"
+						bind:value={feedShareMode}
+					>
+						{#each SHARE_MODE_OPTIONS as opt (opt.value)}
+							<option value={opt.value}>{opt.label}</option>
+						{/each}
+					</select>
+				</div>
+				<button
+					type="submit"
+					class="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-on-primary disabled:opacity-50"
+					disabled={addingFeed || !feedName.trim() || !feedUrl.trim()}
+				>
+					<Plus size={16} strokeWidth={2.4} /> {addingFeed ? 'Adding…' : 'Add calendar'}
+				</button>
+			</form>
+
+			<details class="mt-3 rounded-xl border border-line-soft px-3 py-2 text-sm">
+				<summary class="cursor-pointer font-semibold text-ink">Where do I find my ICS link?</summary>
+				<div class="mt-2 space-y-2 text-ink-soft">
+					<p>
+						<span class="font-semibold text-ink">Google Calendar:</span> open the calendar&rsquo;s Settings →
+						&ldquo;Integrate calendar&rdquo; → copy the <em>Secret address in iCal format</em>.
+					</p>
+					<p>
+						<span class="font-semibold text-ink">Hotmail / Outlook.com:</span> Settings → Calendar → Shared
+						calendars → Publish a calendar, then copy the ICS link.
+					</p>
+					<p>
+						<span class="font-semibold text-ink">Apple iCloud:</span> on iCloud.com, select the calendar →
+						click the share icon → Public Calendar → copy the <em>webcal://</em> link.
+					</p>
+				</div>
+			</details>
+
+			{#if ownFeeds.length > 0}
+				<ul class="mt-3 space-y-2">
+					{#each ownFeeds as feed (feed.id)}
+						<li class="rounded-xl border border-line-soft px-3 py-2">
+							<div class="flex flex-wrap items-center gap-2">
+								<span class="h-2.5 w-2.5 shrink-0 rounded-full {feedDot(feed.color)}"></span>
+								<span class="min-w-0 flex-1 truncate text-sm font-semibold text-ink">{feed.name}</span>
+								<label class="sr-only" for="feed-share-{feed.id}">Share mode</label>
+								<select
+									id="feed-share-{feed.id}"
+									class="h-9 rounded-lg border border-line bg-surface px-2 text-xs font-semibold text-ink"
+									value={feed.shareMode}
+									on:change={(e) => updateFeedShareMode(feed, e.currentTarget.value)}
+								>
+									{#each SHARE_MODE_OPTIONS as opt (opt.value)}
+										<option value={opt.value}>{opt.label}</option>
+									{/each}
+								</select>
+							</div>
+							<div class="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-ink-soft">
+								<span>Last synced {formatDate(feed.lastSyncedAt)}</span>
+								{#if feed.lastError}
+									<span
+										class="rounded-full border border-danger-line bg-danger px-2 py-0.5 font-semibold text-danger-text"
+										>{feed.lastError}</span
+									>
+								{/if}
+								<button
+									type="button"
+									class="ml-auto inline-flex h-9 items-center gap-1.5 rounded-lg border border-line px-2.5 text-xs font-semibold text-ink hover:bg-surface2 disabled:opacity-50"
+									on:click={() => syncFeedNow(feed.id)}
+									disabled={syncingFeedId === feed.id}
+								>
+									<RefreshCw size={13} class={syncingFeedId === feed.id ? 'animate-spin' : ''} /> Sync now
+								</button>
+								<button
+									type="button"
+									class="inline-flex h-9 items-center gap-1.5 rounded-lg border border-danger-line px-2.5 text-xs font-semibold text-danger-text hover:bg-danger"
+									on:click={() => removeFeed(feed)}
+								>
+									<Trash2 size={13} /> Remove
+								</button>
+							</div>
+						</li>
+					{/each}
+				</ul>
+			{:else}
+				<p class="mt-3 text-sm text-ink-soft">No calendars connected yet.</p>
+			{/if}
+
+			{#if sharedFeeds.length > 0}
+				<h3 class="mb-2 mt-4 font-display text-base font-semibold text-ink">Shared with you</h3>
+				<ul class="space-y-2">
+					{#each sharedFeeds as feed (feed.id)}
+						<li class="flex items-center gap-3 rounded-xl border border-line-soft px-3 py-2 text-sm">
+							<span class="h-2.5 w-2.5 shrink-0 rounded-full {feedDot(feed.color)}"></span>
+							<div class="min-w-0 flex-1">
+								<div class="truncate font-medium text-ink">{feed.name}</div>
+								<div class="truncate text-xs text-ink-soft">
+									{feed.ownerName} · last synced {formatDate(feed.lastSyncedAt)}
+								</div>
+							</div>
+							<span
+								class="shrink-0 rounded-full bg-surface2 px-2 py-0.5 text-[11px] font-semibold text-ink-soft"
+								>{shareModeLabel(feed.shareMode)}</span
+							>
+						</li>
+					{/each}
+				</ul>
+			{/if}
+		</div>
+
+		<!-- Outbound ICS -->
+		<div class="mt-5">
+			<h3 class="mb-2 flex items-center gap-2 font-display text-base font-semibold text-ink">
+				<Link2 size={16} strokeWidth={2.2} /> Sync CribList tasks to external calendars
+			</h3>
+
+			{#if newCalendarToken}
+				<div class="mb-3 space-y-2 rounded-xl border border-line-soft bg-surface2/60 p-3">
+					<p class="text-xs font-bold uppercase tracking-wide text-ink-soft">
+						New subscription link — copy it now
+					</p>
+					<p class="text-sm text-ink-soft">This link is shown once. Revoke it here if it ever leaks.</p>
+					<div class="flex items-center gap-2 rounded-xl border border-line bg-surface p-2">
+						<input
+							class="min-w-0 flex-1 bg-transparent px-2 font-mono text-xs text-ink"
+							readonly
+							value={newCalendarToken.feedUrl}
+							aria-label="Subscription URL"
+						/>
+						<button
+							type="button"
+							class="flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-line-soft px-3 text-sm font-semibold text-ink-soft hover:text-ink"
+							on:click={copyCalendarLink}
+						>
+							{#if copiedCalendarLink}<Check size={15} class="text-ok-text" />{:else}<Copy size={15} />{/if}
+							Copy
+						</button>
+					</div>
+					<p class="text-xs text-ink-soft">
+						Google Calendar: Other calendars → From URL. Hotmail / Outlook.com: Add calendar → Subscribe from
+						web. Apple Calendar: File → New Calendar Subscription.
+					</p>
+					<button
+						type="button"
+						class="text-xs font-semibold text-ink-soft hover:underline"
+						on:click={() => (newCalendarToken = null)}>Dismiss</button
+					>
+				</div>
+			{/if}
+
+			<form class="space-y-3 rounded-xl border border-line-soft p-3" on:submit={createCalendarToken}>
+				<div class="flex flex-col gap-2 sm:flex-row">
+					<input
+						class={field}
+						bind:value={tokenLabel}
+						placeholder="Label (optional)"
+						aria-label="Link label"
+					/>
+					<label class="sr-only" for="token-scope">Scope</label>
+					<select id="token-scope" class={field} bind:value={tokenScope}>
+						{#each TOKEN_SCOPE_OPTIONS as opt (opt.value)}
+							<option value={opt.value}>{opt.label}</option>
+						{/each}
+					</select>
+				</div>
+				<label class="flex items-center gap-2 text-sm text-ink">
+					<input type="checkbox" bind:checked={tokenIncludeCompleted} class="h-4 w-4 rounded border-line" />
+					Include completed tasks
+				</label>
+				<button
+					type="submit"
+					class="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-on-primary disabled:opacity-50"
+					disabled={creatingToken}
+				>
+					<Link2 size={16} strokeWidth={2.4} />
+					{creatingToken ? 'Creating…' : 'Create subscription link'}
+				</button>
+			</form>
+
+			{#if calendarTokens.length > 0}
+				<ul class="mt-3 space-y-1.5">
+					{#each calendarTokens as token (token.id)}
+						<li class="flex items-center gap-3 rounded-xl border border-line-soft px-3 py-2 text-sm">
+							<Link2 size={15} class="shrink-0 text-ink-soft" />
+							<div class="min-w-0 flex-1">
+								<div class="truncate font-medium text-ink">{token.name || 'Subscription link'}</div>
+								<div class="truncate text-xs text-ink-soft">
+									<code class="font-mono">{token.tokenPrefix}…</code> · {calendarScopeLabel(token)}
+									{token.includeCompleted ? ' · completed included' : ''} · last fetched {formatDate(
+										token.lastUsedAt
+									)}
+								</div>
+							</div>
+							<button
+								type="button"
+								class="flex shrink-0 items-center gap-1 text-xs font-semibold text-danger-text hover:underline"
+								on:click={() => revokeCalendarToken(token.id)}
+							>
+								<Trash2 size={14} /> Revoke
+							</button>
+						</li>
+					{/each}
+				</ul>
+			{:else}
+				<p class="mt-3 text-sm text-ink-soft">No subscription links yet.</p>
+			{/if}
+		</div>
 	</section>
 
 	<section class={card}>

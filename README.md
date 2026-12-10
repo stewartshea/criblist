@@ -42,6 +42,10 @@ you hold.
   replayed
 - **Export / restore** — move a family's whole dataset as JSON
 - **Themes** — 8 palettes × light/dark, plus a custom theme editor
+- **Shared calendar & ICS sync** — pull family calendars in as standard `.ics` /
+  `webcal://` feeds (Private, Busy only, or Family), push due tasks back out as a
+  revocable `.ics` link, and plan around everyone on one shared Calendar view —
+  no OAuth app setup, and secret feed URLs encrypted at rest
 - **CribTracker bridge (optional)** — turn CribTracker's low-stock and
   due-maintenance events into CribList tasks in a shared list
 
@@ -91,6 +95,9 @@ the data volume.
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM` | no | Seed outbound email for invitations, verification, and password reset. Once saved in the Platform Admin panel, the stored values win |
 | `API_PROXY_TARGET` | no | Where the web server forwards `/api` |
 | `CRIBLIST_BRIDGE_SECRET` | no | HMAC secret for the CribTracker bridge. Blank disables it |
+| `CALENDAR_SYNC_INTERVAL_MINUTES` | no | Minutes between inbound ICS feed polls. Default `15`; `0` disables background polling |
+| `CALENDAR_ALLOW_PRIVATE_URLS` | no | Allow calendar feeds on private/LAN addresses (self-hosted Nextcloud, Radicale). Default `false` |
+| `CALENDAR_ALLOW_INSECURE_HTTP` | no | Allow plain `http://` calendar feed URLs. Default `false` |
 | `LOG_LEVEL` | no | API log verbosity: `debug`, `info` (default), `warn`, `error`, `silent` |
 | `LOG_FORMAT` | no | API log format: `json` or `pretty` |
 

@@ -63,6 +63,7 @@ const ACTIVITY_ENTITY_TYPES = new Set<ActivityEntityType>([
   'invitation',
   'household',
   'family',
+  'calendar',
 ]);
 const SORT_MODE = z.enum(['manual', 'label', 'due', 'priority', 'alpha']);
 
@@ -160,6 +161,14 @@ workspaceRoutes.get('/bootstrap', async (c) => {
   const fam = (famRes.rows[0] as any) ?? null;
   const role = (await familyRole(db, userId)) ?? 'member';
   const trashRetentionDays = await getTrashRetentionDays(db);
+  const timezoneRes = await db.execute({
+    sql: 'SELECT timezone FROM households WHERE id = ? LIMIT 1',
+    args: [NAMESPACE_HOUSEHOLD_ID],
+  });
+  const timezone =
+    typeof (timezoneRes.rows[0] as any)?.timezone === 'string'
+      ? String((timezoneRes.rows[0] as any).timezone)
+      : 'UTC';
   const trashCountRes = await db.execute({
     sql: `SELECT
             (SELECT COUNT(*) FROM projects WHERE deleted_at IS NOT NULL AND (visibility = 'family' OR owner_user_id = ?)) +
@@ -300,8 +309,8 @@ workspaceRoutes.get('/bootstrap', async (c) => {
       ? { id: user.id, email: user.email, firstName: user.first_name, lastName: user.last_name, isPlatformAdmin: admin }
       : null,
     family: fam
-      ? { id: fam.family_id, name: fam.name, code: fam.family_code, role, trashRetentionDays, trashCount, templateCount }
-      : { id: familyId, role, trashRetentionDays, trashCount, templateCount },
+      ? { id: fam.family_id, name: fam.name, code: fam.family_code, role, trashRetentionDays, trashCount, templateCount, timezone }
+      : { id: familyId, role, trashRetentionDays, trashCount, templateCount, timezone },
     members,
     projects,
     lists,

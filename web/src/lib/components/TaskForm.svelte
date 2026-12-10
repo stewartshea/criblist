@@ -3,7 +3,7 @@
 	// right-hand panel. Edits are optimistic and persisted by the store; the
 	// title / notes / new-label fields keep local state so typing is never
 	// clobbered by a store round-trip.
-	import { X, Trash2, Sun, Star, Check, Plus, Lock, Users, Flag, User as UserIcon, Tag } from 'lucide-svelte';
+	import { X, Trash2, Sun, Star, Check, Plus, Lock, Users, Flag, User as UserIcon, Tag, CalendarDays, ChevronLeft, ChevronRight, Loader2 } from 'lucide-svelte';
 	import {
 		allLabels,
 		appStore,
@@ -13,11 +13,13 @@
 		subtaskActions,
 		taskActions
 	} from '$lib/stores/app';
+	import { calendarStore, calendarActions, availabilityFor } from '$lib/stores/calendar';
 	import {
 		canonicalLabel,
 		containerTitle,
 		labelColorClass,
 		normalizeLabel,
+		parseDate,
 		PRIORITY_LABEL,
 		PRIORITY_ORDER
 	} from '$lib/format';
@@ -129,6 +131,90 @@
 	const fieldLabel = 'block text-xs font-bold uppercase tracking-wide text-ink-soft mb-1.5';
 	const control =
 		'w-full h-11 rounded-xl border border-line bg-surface px-3 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-accent';
+
+	// ── Inline family availability ───────────────────────────────────────────
+	// A due date is much easier to pick when you can see who is free. The heavy
+	// lifting lives in the calendar store (cached per range); this is the hint.
+	let showAvailability = false;
+	let availView: Date = new Date();
+	// A plain object (not a tracked `let`) so the guard below never becomes a
+	// reactive dependency of itself.
+	const calendarContext = { key: '' };
+
+	$: dueDate = task?.dueDate ?? null;
+	$: hasCalendars = $calendarStore.feeds.length > 0;
+	$: dueAvailability = availabilityFor($calendarStore, dueDate);
+	$: availDays = availGrid(availView);
+	$: availLabel = availView.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+	$: availToday = todayIso();
+
+	$: if (task) {
+		// Load feeds once, and the due month's availability, when the due date
+		// moves to a month we have not loaded yet.
+		const key = dueDate ? dueDate.slice(0, 7) : 'none';
+		if (key !== calendarContext.key) {
+			calendarContext.key = key;
+			void ensureCalendarContext(dueDate);
+		}
+	}
+
+	async function ensureCalendarContext(due: string | null) {
+		await calendarActions.loadFeeds();
+		if (due) loadAvailMonth(parseDate(due));
+	}
+
+	function pad2(n: number): string {
+		return n < 10 ? `0${n}` : String(n);
+	}
+	function isoOf(d: Date): string {
+		return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+	}
+	function monthBounds(dateIso: string): { from: string; to: string } {
+		const d = parseDate(dateIso);
+		const first = new Date(d.getFullYear(), d.getMonth(), 1);
+		const last = new Date(d.getFullYear(), d.getMonth() + 1, 0);
+		return { from: isoOf(first), to: isoOf(last) };
+	}
+	function loadAvailMonth(monthDate: Date) {
+		const bounds = monthBounds(isoOf(monthDate));
+		void calendarActions.loadAvailability(bounds.from, bounds.to);
+	}
+	/** A 6×7 grid of days covering the month, Sunday-first. */
+	function availGrid(monthDate: Date): Date[] {
+		const first = new Date(monthDate.getFullYear(), monthDate.getMonth(), 1);
+		const start = new Date(first);
+		start.setDate(start.getDate() - start.getDay());
+		const out: Date[] = [];
+		for (let i = 0; i < 42; i++) {
+			const c = new Date(start);
+			c.setDate(start.getDate() + i);
+			out.push(c);
+		}
+		return out;
+	}
+	function openAvailability() {
+		showAvailability = !showAvailability;
+		if (showAvailability) {
+			const base = task?.dueDate ? parseDate(task.dueDate) : new Date();
+			availView = new Date(base.getFullYear(), base.getMonth(), 1);
+			loadAvailMonth(availView);
+		}
+	}
+	function shiftAvailMonth(dir: number) {
+		availView = new Date(availView.getFullYear(), availView.getMonth() + dir, 1);
+		loadAvailMonth(availView);
+	}
+	function pickAvailDay(key: string) {
+		if (!task) return;
+		void taskActions.update(task.id, { dueDate: key });
+	}
+	function availabilitySummary(date: string): string {
+		const a = $calendarStore.availability[date];
+		if (!a) return 'Availability updates as calendars sync.';
+		if (a.busyCount === 0) return 'Everyone is free that day.';
+		const names = a.busyMembers.map((m) => m.name).join(', ');
+		return `${a.eventCount} family event${a.eventCount === 1 ? '' : 's'}${names ? ` · ${names}` : ''}`;
+	}
 </script>
 
 {#if task}
@@ -266,6 +352,118 @@
 				</select>
 			</div>
 		</div>
+
+		{#if task.dueDate || hasCalendars}
+			<div class="rounded-xl border border-line-soft bg-surface2/50 p-3">
+				{#if hasCalendars}
+					<div class="flex flex-wrap items-center gap-2">
+						{#if task.dueDate && dueAvailability}
+							<span
+								class="inline-flex items-center gap-1.5 text-xs font-semibold {dueAvailability.busyCount ===
+								0
+									? 'text-ok-text'
+									: 'text-ink-soft'}"
+							>
+								{#if dueAvailability.busyCount === 0}
+									<Check size={13} strokeWidth={2.6} /> Everyone is free
+								{:else}
+									<Users size={13} strokeWidth={2.4} />
+									{dueAvailability.eventCount} family event{dueAvailability.eventCount === 1 ? '' : 's'}{dueAvailability.busyMembers.length
+										? ` · ${dueAvailability.busyMembers.map((m) => m.name).join(', ')}`
+										: ''}
+								{/if}
+							</span>
+						{:else if task.dueDate}
+							<span class="inline-flex items-center gap-1.5 text-xs font-semibold text-ink-soft">
+								<Loader2 size={12} class="animate-spin" /> Checking availability…
+							</span>
+						{/if}
+						<button
+							type="button"
+							class="ml-auto inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 text-xs font-semibold text-ink-soft hover:text-ink"
+							aria-pressed={showAvailability}
+							on:click={openAvailability}
+						>
+							<CalendarDays size={14} strokeWidth={2.2} /> Check family availability
+						</button>
+					</div>
+					{#if showAvailability}
+						<div class="mt-3 rounded-lg border border-line-soft bg-surface p-2">
+							<div class="mb-1.5 flex items-center justify-between gap-2">
+								<button
+									type="button"
+									class="flex h-9 w-9 items-center justify-center rounded-lg text-ink-soft hover:bg-surface2 hover:text-ink"
+									aria-label="Previous month"
+									on:click={() => shiftAvailMonth(-1)}
+								>
+									<ChevronLeft size={16} strokeWidth={2.2} />
+								</button>
+								<span class="font-display text-sm font-bold text-ink">{availLabel}</span>
+								<button
+									type="button"
+									class="flex h-9 w-9 items-center justify-center rounded-lg text-ink-soft hover:bg-surface2 hover:text-ink"
+									aria-label="Next month"
+									on:click={() => shiftAvailMonth(1)}
+								>
+									<ChevronRight size={16} strokeWidth={2.2} />
+								</button>
+							</div>
+							<div class="grid grid-cols-7 gap-1">
+								{#each ['S', 'M', 'T', 'W', 'T', 'F', 'S'] as wd, i (i)}
+									<span
+										class="py-0.5 text-center text-[10px] font-bold uppercase tracking-wide text-ink-soft"
+										>{wd}</span
+									>
+								{/each}
+								{#each availDays as day (isoOf(day))}
+									{@const key = isoOf(day)}
+									{@const inMonth = day.getMonth() === availView.getMonth()}
+									{@const a = $calendarStore.availability[key]}
+									{@const free = inMonth && a ? a.busyCount === 0 : false}
+									{@const busy = inMonth && a ? a.busyCount > 0 : false}
+									<button
+										type="button"
+										class="flex h-9 flex-col items-center justify-center rounded-lg text-xs font-semibold transition-colors {!inMonth
+											? 'text-ink-soft/50'
+											: task?.dueDate === key
+												? 'border border-accent bg-accent-soft text-ink'
+												: free
+													? 'bg-ok text-ok-text hover:opacity-90'
+													: 'text-ink hover:bg-surface2'} {key === availToday &&
+										task?.dueDate !== key
+											? 'ring-1 ring-inset ring-line'
+											: ''}"
+										on:click={() => pickAvailDay(key)}
+										aria-label={key}
+									>
+										<span>{day.getDate()}</span>
+										{#if busy}
+											<span class="text-[9px] font-bold leading-none text-ink-soft"
+												>{a?.busyCount}</span
+											>
+										{:else if free}
+											<span class="mt-0.5 h-1 w-1 rounded-full bg-ok-text" aria-hidden="true"
+											></span>
+										{/if}
+									</button>
+								{/each}
+							</div>
+							{#if task.dueDate}
+								<p class="mt-2 text-xs text-ink-soft">{availabilitySummary(task.dueDate)}</p>
+							{/if}
+						</div>
+					{/if}
+				{:else}
+					<p class="flex flex-wrap items-center gap-1.5 text-xs text-ink-soft">
+						<CalendarDays size={13} strokeWidth={2.2} />
+						See who is free before you set a date.
+						<a href="/settings#calendars" class="font-semibold text-link hover:underline"
+							>Connect a calendar</a
+						>
+					</p>
+				{/if}
+			</div>
+		{/if}
 
 		<div class="grid grid-cols-2 gap-3">
 			<div>

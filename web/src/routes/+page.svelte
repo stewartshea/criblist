@@ -3,6 +3,7 @@
 	// Wunderlist checklist OR a Trello Kanban board via the header switcher.
 	import {
 		Archive,
+		CalendarDays,
 		LayoutTemplate,
 		MoreHorizontal,
 		Pencil,
@@ -34,6 +35,7 @@
 	import ActivityView from '$lib/components/ActivityView.svelte';
 	import TemplatesView from '$lib/components/TemplatesView.svelte';
 	import SearchView from '$lib/components/SearchView.svelte';
+	import CalendarView from '$lib/components/CalendarView.svelte';
 	import SaveTemplateModal from '$lib/components/SaveTemplateModal.svelte';
 	import { SMART_VIEW_ICONS, type IconComponent } from '$lib/icons';
 	import { containerTitle } from '$lib/format';
@@ -173,7 +175,17 @@
 			<h1 class="truncate font-display text-xl font-bold text-ink">{SMART_META[smart].title}</h1>
 			<p class="text-sm text-ink-soft">{smartList.length} {smartList.length === 1 ? 'task' : 'tasks'}</p>
 		</div>
-		<div class="ml-auto shrink-0">
+		<div class="ml-auto flex shrink-0 items-center gap-2">
+			{#if smart === 'upcoming'}
+				<button
+					type="button"
+					class="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line-soft bg-surface px-3 text-sm font-semibold text-ink hover:bg-surface2"
+					on:click={() => uiActions.selectCalendar()}
+					aria-label="Open the shared family calendar"
+				>
+					<CalendarDays size={15} strokeWidth={2.2} /> Calendar
+				</button>
+			{/if}
 			<label class="sr-only" for="sort-mode">Sort tasks</label>
 			<select
 				id="sort-mode"
@@ -323,6 +335,8 @@
 	<ActivityView />
 {:else if selection.kind === 'templates'}
 	<TemplatesView />
+{:else if selection.kind === 'calendar'}
+	<CalendarView />
 {:else}
 	<div class="rounded-2xl border border-dashed border-line-soft px-6 py-16 text-center">
 		<h1 class="font-display text-xl font-bold text-ink">Nothing selected</h1>

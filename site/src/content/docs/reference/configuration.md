@@ -98,6 +98,28 @@ The bridge is one-directional (CribTracker → CribList) and may only target a
 **shared** list — never a private one. See
 [Architecture → the bridge](./architecture/#the-cribtracker-bridge).
 
+## Calendars
+
+Calendar sync is optional and off until someone connects a feed — there is
+nothing to configure to use CribList without it. These variables tune it for a
+self-hosted instance and can be left unset.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `CALENDAR_SYNC_INTERVAL_MINUTES` | `15` | How often every connected inbound ICS feed is polled, in minutes. Minimum `5`; `0` disables background polling, so feeds refresh only on demand. |
+| `CALENDAR_ALLOW_PRIVATE_URLS` | `false` | Allow feeds whose hostname resolves to a private, loopback, link-local, or CGNAT address. Opt-in for a LAN Nextcloud, Radicale, or other self-hosted calendar server. |
+| `CALENDAR_ALLOW_INSECURE_HTTP` | `false` | Allow plain `http://` feed URLs. Off by default; `https://` and `webcal://` are always accepted. |
+
+:::caution[Inbound feed URLs are user-supplied, so they are fetched carefully]
+CribList fetches the calendar URLs people paste in, and defends against
+**server-side request forgery (SSRF)** by default: it validates the scheme and
+resolves the hostname before each request, blocking loopback, RFC 1918 private,
+link-local and cloud-metadata, CGNAT, and their IPv6 equivalents, then re-checks
+the same rules on every redirect hop. `CALENDAR_ALLOW_PRIVATE_URLS` and
+`CALENDAR_ALLOW_INSECURE_HTTP` deliberately widen that guard, so enable them only
+when CribList is pointing at a calendar server you run and trust.
+:::
+
 ## Logging
 
 Everything the API logs goes to stdout, one object per line, so
@@ -141,6 +163,11 @@ PUBLIC_URL=https://criblist.example.com
 
 # --- optional: CribTracker bridge (blank disables it) ---
 # CRIBLIST_BRIDGE_SECRET=
+
+# --- optional: calendars (unset uses the defaults above) ---
+# CALENDAR_SYNC_INTERVAL_MINUTES=15
+# CALENDAR_ALLOW_PRIVATE_URLS=false
+# CALENDAR_ALLOW_INSECURE_HTTP=false
 
 # --- logging ---
 LOG_LEVEL=info
