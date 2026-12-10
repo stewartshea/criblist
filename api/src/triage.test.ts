@@ -549,6 +549,54 @@ describe('board triage, feedback & spending summaries', () => {
       expect(comments.isError).toBe(true);
     });
 
+    it('supports opt-in enabled_fields on create_container, update_container, and list_containers', async () => {
+      const plain = await callTool(token, 'create_container', {
+        kind: 'project',
+        title: 'Plain Project',
+        visibility: 'family',
+      });
+      expect(plain.container.enabledFields).toEqual([]);
+
+      const enabled = await callTool(token, 'update_container', {
+        kind: 'project',
+        container_id: plain.container.id,
+        enabled_fields: ['cost'],
+      });
+      expect(enabled.container.enabledFields).toEqual(['cost']);
+
+      const listed = await callTool(token, 'list_containers', { kind: 'project' });
+      const found = listed.containers.find((c: any) => c.id === plain.container.id);
+      expect(found.enabledFields).toEqual(['cost']);
+
+      const disabled = await callTool(token, 'update_container', {
+        kind: 'project',
+        container_id: plain.container.id,
+        enabled_fields: [],
+      });
+      expect(disabled.container.enabledFields).toEqual([]);
+    });
+
+    it('instantiates builtin:gift-shopping-board with enabledFields: ["cost"] and snapshots it back', async () => {
+      const inst = await req('POST', '/api/v1/templates/builtin%3Agift-shopping-board/instantiate', {
+        token: A.token,
+        body: { title: 'Gift Board Fields Check', visibility: 'private' },
+      });
+      expect(inst.status).toBe(201);
+      expect(inst.body.container.enabledFields).toEqual(['cost']);
+
+      const saved = await req('POST', '/api/v1/templates/from-container', {
+        token: A.token,
+        body: {
+          containerKind: 'project',
+          containerId: inst.body.container.id,
+          title: 'Saved Gift Board',
+          visibility: 'private',
+        },
+      });
+      expect(saved.status).toBe(201);
+      expect(saved.body.template.blueprint.enabledFields).toEqual(['cost']);
+    });
+
     it('refuses writes from a read-only token', async () => {
       const readToken = await mintToken(A.token, { scopes: ['read'], allowPrivate: true });
       const res = await callTool(readToken, 'add_task_comment', {
@@ -599,5 +647,7 @@ describe('board triage, feedback & spending summaries', () => {
     const boot = await req('GET', '/api/v1/bootstrap', { token: A.token });
     const col = boot.body.columns.find((c: any) => c.id === 501);
     expect(col.role).toBe('default');
+    const proj = boot.body.projects.find((p: any) => p.id === 500);
+    expect(proj.enabledFields).toEqual([]);
   });
 });

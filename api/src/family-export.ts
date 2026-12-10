@@ -13,10 +13,12 @@ import { z } from 'zod';
 import type { SqliteFacade } from './db-core';
 import { NAMESPACE_HOUSEHOLD_ID } from './db-core';
 import {
+  OPTIONAL_TASK_FIELDS,
   columnShape,
   commentShape,
   costToCents,
   listShape,
+  normalizeEnabledFields,
   projectShape,
   subtaskShape,
   taskShape,
@@ -34,6 +36,7 @@ const visibilitySchema = z.enum(['private', 'family']);
 const viewSchema = z.enum(['list', 'board']);
 const prioritySchema = z.enum(['low', 'normal', 'high', 'urgent']);
 const sortModeSchema = z.enum(['manual', 'label', 'due', 'priority', 'alpha']);
+const optionalFieldSchema = z.enum(OPTIONAL_TASK_FIELDS);
 
 const memberSchema = z.object({
   id: z.number().int(),
@@ -55,6 +58,7 @@ const projectSchema = z.object({
   ownerUserId: nullableString,
   defaultView: viewSchema.default('board'),
   sortMode: sortModeSchema.default('manual'),
+  enabledFields: z.array(optionalFieldSchema).default([]),
   sourceTemplateId: z.number().int().nullish(),
   archivedAt: nullableString,
   position: z.number().default(0),
@@ -72,6 +76,7 @@ const listSchema = z.object({
   ownerUserId: nullableString,
   defaultView: viewSchema.default('list'),
   sortMode: sortModeSchema.default('manual'),
+  enabledFields: z.array(optionalFieldSchema).default([]),
   sourceTemplateId: z.number().int().nullish(),
   archivedAt: nullableString,
   position: z.number().default(0),
@@ -519,8 +524,8 @@ export async function restoreFamily(
     for (const p of payload.projects) {
       const sourceTemplateId = idOrNull(p.sourceTemplateId);
       await tx.execute({
-        sql: `INSERT INTO projects (id, title, description, icon, color, visibility, owner_user_id, default_view, sort_mode, source_template_id, archived_at, position, created_at, updated_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        sql: `INSERT INTO projects (id, title, description, icon, color, visibility, owner_user_id, default_view, sort_mode, enabled_fields_json, source_template_id, archived_at, position, created_at, updated_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         args: [
           p.id,
           p.title,
@@ -531,6 +536,7 @@ export async function restoreFamily(
           p.ownerUserId ?? fallbackOwner,
           p.defaultView,
           p.sortMode ?? 'manual',
+          JSON.stringify(normalizeEnabledFields(p.enabledFields ?? [])),
           sourceTemplateId !== null && templateIds.has(sourceTemplateId) ? sourceTemplateId : null,
           p.archivedAt ?? null,
           p.position,
@@ -545,8 +551,8 @@ export async function restoreFamily(
       const projectId = idOrNull(l.projectId);
       const sourceTemplateId = idOrNull(l.sourceTemplateId);
       await tx.execute({
-        sql: `INSERT INTO lists (id, project_id, title, icon, color, visibility, owner_user_id, default_view, sort_mode, source_template_id, archived_at, position, created_at, updated_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        sql: `INSERT INTO lists (id, project_id, title, icon, color, visibility, owner_user_id, default_view, sort_mode, enabled_fields_json, source_template_id, archived_at, position, created_at, updated_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         args: [
           l.id,
           projectId !== null && projectIds.has(projectId) ? projectId : null,
@@ -557,6 +563,7 @@ export async function restoreFamily(
           l.ownerUserId ?? fallbackOwner,
           l.defaultView,
           l.sortMode ?? 'manual',
+          JSON.stringify(normalizeEnabledFields(l.enabledFields ?? [])),
           sourceTemplateId !== null && templateIds.has(sourceTemplateId) ? sourceTemplateId : null,
           l.archivedAt ?? null,
           l.position,

@@ -60,6 +60,7 @@ export interface RouteContainer {
   ownerUserId: string;
   defaultView: 'list' | 'board';
   sortMode?: SortMode;
+  enabledFields?: string[];
   projectId?: number | null;
   archivedAt?: string | null;
   position: number;

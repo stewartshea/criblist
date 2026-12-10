@@ -574,6 +574,16 @@ export const FAMILY_MIGRATIONS: Migration[] = [
         raw.exec('ALTER TABLE tasks ADD COLUMN cost_cents INTEGER');
       }
 
+      const projectColumns = raw.pragma('table_info(projects)') as Array<{ name: string }>;
+      if (!projectColumns.some((c) => c.name === 'enabled_fields_json')) {
+        raw.exec("ALTER TABLE projects ADD COLUMN enabled_fields_json TEXT NOT NULL DEFAULT '[]'");
+      }
+
+      const listColumns = raw.pragma('table_info(lists)') as Array<{ name: string }>;
+      if (!listColumns.some((c) => c.name === 'enabled_fields_json')) {
+        raw.exec("ALTER TABLE lists ADD COLUMN enabled_fields_json TEXT NOT NULL DEFAULT '[]'");
+      }
+
       raw.exec(`
         CREATE TABLE IF NOT EXISTS task_comments (
           id             INTEGER PRIMARY KEY AUTOINCREMENT,

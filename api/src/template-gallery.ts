@@ -63,6 +63,7 @@ interface TemplateSeed {
   color: TemplateRecord['color'];
   defaultView?: 'list' | 'board';
   sortMode?: TemplateRecord['sortMode'];
+  enabledFields?: TemplateBlueprint['enabledFields'];
   columns?: TemplateColumn[];
   tasks: TaskSeed[];
 }
@@ -71,6 +72,7 @@ function builtin(seed: TemplateSeed): TemplateRecord {
   const blueprint: TemplateBlueprint = {
     columns: seed.columns ?? [],
     tasks: seed.tasks.map(task),
+    enabledFields: seed.enabledFields ?? [],
   };
   return {
     id: seed.id,
@@ -651,6 +653,7 @@ export const BUILTIN_TEMPLATES: TemplateRecord[] = [
     color: 'accent',
     defaultView: 'board',
     sortMode: 'label',
+    enabledFields: ['cost'],
     columns: [
       { title: 'Proposed', position: 0, role: 'default' },
       { title: 'Accepted', position: 1, role: 'default' },

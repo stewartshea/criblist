@@ -20,6 +20,7 @@ import type { SqliteFacade } from './db-core';
 import {
   DEFAULT_LIST_COLUMNS,
   DEFAULT_PROJECT_COLUMNS,
+  OPTIONAL_TASK_FIELDS,
   centsToCost,
   columnRoleFrom,
   columnShape,
@@ -29,6 +30,7 @@ import {
   createTask,
   isoNow,
   listShape,
+  normalizeEnabledFields,
   projectShape,
   subtaskShape,
   taskShape,
@@ -72,6 +74,8 @@ export const templateTaskSchema = z.object({
 export const templateBlueprintSchema = z.object({
   columns: z.array(templateColumnSchema).default([]),
   tasks: z.array(templateTaskSchema).default([]),
+  /** Optional task fields enabled on containers stamped from this template (e.g. `['cost']`). */
+  enabledFields: z.array(z.enum(OPTIONAL_TASK_FIELDS)).default([]),
 });
 
 export type TemplateColumn = z.infer<typeof templateColumnSchema>;
@@ -628,6 +632,7 @@ export async function instantiateTemplate(
             ownerUserId: userId,
             defaultView: template.defaultView,
             sortMode: template.sortMode,
+            enabledFields: blueprint.enabledFields,
             columns,
             sourceTemplateId,
           })
@@ -639,6 +644,7 @@ export async function instantiateTemplate(
             ownerUserId: userId,
             defaultView: template.defaultView,
             sortMode: template.sortMode,
+            enabledFields: blueprint.enabledFields,
             columns,
             sourceTemplateId,
           });
@@ -797,7 +803,14 @@ export async function extractBlueprintFromContainer(
     subtasks: subtasksByTask.get(Number(row.id)) ?? [],
   }));
 
-  return { container, blueprint: { columns, tasks } };
+  return {
+    container,
+    blueprint: {
+      columns,
+      tasks,
+      enabledFields: normalizeEnabledFields(container.enabledFields),
+    },
+  };
 }
 
 export interface BlueprintDiff {

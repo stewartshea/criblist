@@ -18,6 +18,7 @@ import type { AuthEnv } from '../auth';
 import {
   DEFAULT_LIST_COLUMNS,
   DEFAULT_PROJECT_COLUMNS,
+  OPTIONAL_TASK_FIELDS,
   columnShape,
   commentShape,
   costToCents,
@@ -29,6 +30,7 @@ import {
   isRejectedColumn,
   isoNow,
   listShape,
+  normalizeEnabledFields,
   projectShape,
   subtaskShape,
   taskShape,
@@ -71,6 +73,7 @@ const ACTIVITY_ENTITY_TYPES = new Set<ActivityEntityType>([
 ]);
 const SORT_MODE = z.enum(['manual', 'label', 'due', 'priority', 'alpha']);
 const COLUMN_ROLE = z.enum(['default', 'done', 'rejected']);
+const OPTIONAL_FIELD = z.enum(OPTIONAL_TASK_FIELDS);
 
 const columnInputSchema = z.object({
   title: z.string().min(1),
@@ -455,6 +458,7 @@ workspaceRoutes.post(
       visibility: VISIBILITY.optional(),
       defaultView: VIEW.optional(),
       sortMode: SORT_MODE.optional(),
+      enabledFields: z.array(OPTIONAL_FIELD).optional(),
       position: z.number().int().optional(),
       columns: z.array(columnInputSchema).nullish(),
     }),
@@ -471,6 +475,7 @@ workspaceRoutes.post(
       visibility: body.visibility ?? 'family',
       defaultView: body.defaultView ?? 'board',
       sortMode: body.sortMode ?? 'manual',
+      enabledFields: body.enabledFields,
       ownerUserId: userId,
       position: body.position ?? 0,
       columns: body.columns ?? null,
@@ -506,6 +511,7 @@ workspaceRoutes.patch(
       visibility: VISIBILITY.optional(),
       defaultView: VIEW.optional(),
       sortMode: SORT_MODE.optional(),
+      enabledFields: z.array(OPTIONAL_FIELD).optional(),
       archived: z.boolean().optional(),
       position: z.number().int().optional(),
     }),
@@ -533,6 +539,9 @@ workspaceRoutes.patch(
     if (body.visibility !== undefined) set('visibility', body.visibility);
     if (body.defaultView !== undefined) set('default_view', body.defaultView);
     if (body.sortMode !== undefined) set('sort_mode', body.sortMode);
+    if (body.enabledFields !== undefined) {
+      set('enabled_fields_json', JSON.stringify(normalizeEnabledFields(body.enabledFields)));
+    }
     if (body.position !== undefined) set('position', body.position);
     if (body.archived !== undefined) set('archived_at', body.archived ? isoNow() : null);
     set('updated_at', isoNow());
@@ -603,6 +612,7 @@ workspaceRoutes.post(
       visibility: VISIBILITY.optional(),
       defaultView: VIEW.optional(),
       sortMode: SORT_MODE.optional(),
+      enabledFields: z.array(OPTIONAL_FIELD).optional(),
       position: z.number().int().optional(),
       columns: z.array(columnInputSchema).nullish(),
     }),
@@ -631,6 +641,7 @@ workspaceRoutes.post(
       visibility: body.visibility ?? inheritedVisibility ?? 'family',
       defaultView: body.defaultView ?? 'list',
       sortMode: body.sortMode ?? 'manual',
+      enabledFields: body.enabledFields,
       ownerUserId: userId,
       position: body.position ?? 0,
       columns: body.columns ?? null,
@@ -662,6 +673,7 @@ workspaceRoutes.patch(
       visibility: VISIBILITY.optional(),
       defaultView: VIEW.optional(),
       sortMode: SORT_MODE.optional(),
+      enabledFields: z.array(OPTIONAL_FIELD).optional(),
       projectId: z.number().int().nullish(),
       archived: z.boolean().optional(),
       position: z.number().int().optional(),
@@ -689,6 +701,9 @@ workspaceRoutes.patch(
     if (body.visibility !== undefined) set('visibility', body.visibility);
     if (body.defaultView !== undefined) set('default_view', body.defaultView);
     if (body.sortMode !== undefined) set('sort_mode', body.sortMode);
+    if (body.enabledFields !== undefined) {
+      set('enabled_fields_json', JSON.stringify(normalizeEnabledFields(body.enabledFields)));
+    }
     if (body.projectId !== undefined) set('project_id', body.projectId ?? null);
     if (body.position !== undefined) set('position', body.position);
     if (body.archived !== undefined) set('archived_at', body.archived ? isoNow() : null);

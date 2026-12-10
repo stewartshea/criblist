@@ -41,7 +41,15 @@
 	import { SMART_VIEW_ICONS, type IconComponent } from '$lib/icons';
 	import { containerTitle, formatCost } from '$lib/format';
 	import { SORT_MODE_OPTIONS } from '$lib/sort';
-	import type { SmartView, SortMode, TemplateRecord, ViewMode, Visibility } from '$lib/types';
+	import {
+		OPTIONAL_FIELD_OPTIONS,
+		type OptionalTaskField,
+		type SmartView,
+		type SortMode,
+		type TemplateRecord,
+		type ViewMode,
+		type Visibility
+	} from '$lib/types';
 
 	const SMART_META: Record<SmartView, { title: string; icon: IconComponent; empty: string }> = {
 		my_day: { title: 'My Day', icon: SMART_VIEW_ICONS.my_day, empty: 'Tasks you add to My Day show up here.' },
@@ -67,8 +75,9 @@
 	$: containerTasks = container ? tasksForContainer($appStore, container) : [];
 	$: openCount = containerTasks.filter((t) => !t.completed).length;
 
-	// Inline budget rollup for the header, shown only when tasks carry a cost.
-	$: boardRollup = container ? columnRollup(containerTasks, columnsFor(container)) : '';
+	// Inline budget rollup for the header, shown only when Cost is enabled on the container.
+	$: costEnabled = (container?.enabledFields ?? []).includes('cost');
+	$: boardRollup = container && costEnabled ? columnRollup(containerTasks, columnsFor(container)) : '';
 
 	function columnRollup(items: typeof containerTasks, columns: ReturnType<typeof columnsFor>): string {
 		const fallback = columns[0]?.id ?? null;
@@ -127,6 +136,7 @@
 	let editOpen = false;
 	let editTitle = '';
 	let editVisibility: Visibility = 'private';
+	let editEnabledFields: OptionalTaskField[] = [];
 	let saveOpen = false;
 	let saveMode: 'save' | 'update' = 'save';
 	let saveTemplate: TemplateRecord | null = null;
@@ -141,11 +151,17 @@
 	function setEditVisibility(v: string) {
 		editVisibility = v as Visibility;
 	}
+	function toggleEditField(field: OptionalTaskField) {
+		editEnabledFields = editEnabledFields.includes(field)
+			? editEnabledFields.filter((f) => f !== field)
+			: [...editEnabledFields, field];
+	}
 
 	function openEdit() {
 		if (!container) return;
 		editTitle = container.title;
 		editVisibility = container.visibility;
+		editEnabledFields = [...(container.enabledFields ?? [])];
 		menuOpen = false;
 		editOpen = true;
 	}
@@ -167,7 +183,8 @@
 		if (!container) return;
 		await containerActions.update(container.kind, container.id, {
 			title: editTitle.trim() || container.title,
-			visibility: editVisibility
+			visibility: editVisibility,
+			enabledFields: editEnabledFields
 		});
 		editOpen = false;
 	}
@@ -398,6 +415,27 @@
 				]}
 				onChange={setEditVisibility}
 			/>
+		</div>
+		<div>
+			<p class="mb-1.5 text-xs font-bold uppercase tracking-wide text-ink-soft">Optional task fields</p>
+			<div class="space-y-1.5">
+				{#each OPTIONAL_FIELD_OPTIONS as opt (opt.id)}
+					<label
+						class="flex min-h-[44px] cursor-pointer items-start gap-3 rounded-xl border border-line-soft bg-surface px-3 py-2.5 hover:border-line"
+					>
+						<input
+							type="checkbox"
+							class="mt-0.5 h-4 w-4 rounded border-line text-primary focus:ring-accent"
+							checked={editEnabledFields.includes(opt.id)}
+							on:change={() => toggleEditField(opt.id)}
+						/>
+						<span class="min-w-0 flex-1">
+							<span class="block text-sm font-semibold text-ink">{opt.label}</span>
+							<span class="block text-xs text-ink-soft">{opt.description}</span>
+						</span>
+					</label>
+				{/each}
+			</div>
 		</div>
 		<div class="flex justify-end gap-2">
 			<button type="button" class="h-11 rounded-xl px-4 text-sm font-semibold text-ink-soft hover:text-ink" on:click={() => (editOpen = false)}>

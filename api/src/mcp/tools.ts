@@ -25,6 +25,7 @@ import {
 import { callFamilyRoute } from './caller';
 import { templateBlueprintSchema } from '../templates';
 import { computeAvailability } from '../calendar-sync';
+import { OPTIONAL_TASK_FIELDS } from '../workspace-core';
 
 const VISIBILITY = z.enum(['private', 'family']);
 const PRIORITY = z.enum(['low', 'normal', 'high', 'urgent']);
@@ -32,6 +33,7 @@ const VIEW = z.enum(['list', 'board']);
 const KIND = z.enum(['list', 'project']);
 const SMART_VIEW = z.enum(['my_day', 'starred', 'inbox', 'assigned', 'upcoming']);
 const SORT_MODE = z.enum(['manual', 'label', 'due', 'priority', 'alpha']);
+const OPTIONAL_FIELD = z.enum(OPTIONAL_TASK_FIELDS);
 const PRIORITY_RANK: Record<string, number> = { urgent: 0, high: 1, normal: 2, low: 3 };
 
 const READ = { readOnlyHint: true } as const;
@@ -349,6 +351,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
             visibility: p.visibility,
             sortMode: p.sortMode ?? 'manual',
             defaultView: p.defaultView,
+            enabledFields: p.enabledFields ?? [],
             labels: labelsForContainer(visibleTasks, 'project', p.id),
             columns: p.columns.map((c) => c.title),
           })),
@@ -359,6 +362,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
             projectId: l.projectId ?? null,
             sortMode: l.sortMode ?? 'manual',
             defaultView: l.defaultView,
+            enabledFields: l.enabledFields ?? [],
             labels: labelsForContainer(visibleTasks, 'list', l.id),
             columns: l.columns.map((c) => c.title),
           })),
@@ -399,6 +403,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
             projectId: container.projectId ?? null,
             defaultView: container.defaultView,
             sortMode: container.sortMode ?? 'manual',
+            enabledFields: container.enabledFields ?? [],
             labels: labelsForContainer(visibleTasks, k, container.id),
             archivedAt: container.archivedAt ?? null,
             columns: container.columns.map((c) => ({
@@ -971,6 +976,10 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         visibility: VISIBILITY.optional().describe('private | family (default family)'),
         default_view: VIEW.optional().describe('list | board'),
         sort_mode: SORT_MODE.optional().describe('manual | label | due | priority | alpha (default manual)'),
+        enabled_fields: z
+          .array(OPTIONAL_FIELD)
+          .optional()
+          .describe('Optional per-task fields to enable on this container (e.g. ["cost"] for shopping/budget boards; default [])'),
         project_id: z.number().int().positive().nullish().describe('For lists: the project to place it in'),
         columns: z.array(z.string()).optional().describe('Custom column titles, in order'),
       },
@@ -997,6 +1006,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
                 visibility,
                 defaultView: args.default_view,
                 sortMode: args.sort_mode,
+                enabledFields: args.enabled_fields,
                 columns: columns.length ? columns : undefined,
               },
               tool: 'create_container',
@@ -1015,6 +1025,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
               visibility,
               defaultView: args.default_view,
               sortMode: args.sort_mode,
+              enabledFields: args.enabled_fields,
               columns: columns.length ? columns : undefined,
             },
             tool: 'create_container',
@@ -1032,7 +1043,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     {
       title: 'Update a list or project',
       description:
-        'Update a visible list or project — its title, visibility, default_view and/or persisted sort_mode. Setting sort_mode to "label" is how an agent organizes a shared list by store so every household device sees the grouping.',
+        'Update a visible list or project — its title, visibility, default_view, persisted sort_mode, and/or enabled_fields (e.g. ["cost"] to turn on item cost tracking for a project). Setting sort_mode to "label" is how an agent organizes a shared list by store so every household device sees the grouping.',
       inputSchema: {
         kind: KIND.describe('list or project'),
         container_id: z.number().int().positive().describe('The container id'),
@@ -1040,10 +1051,14 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         visibility: VISIBILITY.optional().describe('private | family'),
         default_view: VIEW.optional().describe('list | board'),
         sort_mode: SORT_MODE.optional().describe('manual | label | due | priority | alpha'),
+        enabled_fields: z
+          .array(OPTIONAL_FIELD)
+          .optional()
+          .describe('Optional per-task fields enabled on this container (e.g. ["cost"], or [] to disable)'),
       },
       annotations: UPDATE,
     },
-    async ({ kind, container_id, title, visibility, default_view, sort_mode }) => {
+    async ({ kind, container_id, title, visibility, default_view, sort_mode, enabled_fields }) => {
       try {
         return await withWrite(ctx, async () => {
           const bootstrap = await fetchBootstrap(ctx);
@@ -1062,6 +1077,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           if (visibility !== undefined) body.visibility = visibility;
           if (default_view !== undefined) body.defaultView = default_view;
           if (sort_mode !== undefined) body.sortMode = sort_mode;
+          if (enabled_fields !== undefined) body.enabledFields = enabled_fields;
 
           const path = kind === 'project' ? `/api/v1/projects/${container_id}` : `/api/v1/lists/${container_id}`;
           const updated = await callFamilyRoute<{ project?: RouteContainer; list?: RouteContainer }>({

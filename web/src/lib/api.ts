@@ -27,6 +27,7 @@ import type {
 	Family,
 	InstantiateTemplateResponse,
 	Member,
+	OptionalTaskField,
 	Priority,
 	SortMode,
 	Subtask,
@@ -606,6 +607,7 @@ export interface ContainerCreate {
 	visibility?: Visibility;
 	defaultView?: ViewMode;
 	sortMode?: SortMode;
+	enabledFields?: OptionalTaskField[];
 	position?: number;
 	columns?: ColumnInput[];
 }
@@ -622,6 +624,7 @@ export interface ProjectUpdate {
 	visibility?: Visibility;
 	defaultView?: ViewMode;
 	sortMode?: SortMode;
+	enabledFields?: OptionalTaskField[];
 	position?: number;
 	archived?: boolean;
 }
@@ -637,6 +640,7 @@ export interface ListUpdate {
 	visibility?: Visibility;
 	defaultView?: ViewMode;
 	sortMode?: SortMode;
+	enabledFields?: OptionalTaskField[];
 	projectId?: number | null;
 	position?: number;
 	archived?: boolean;

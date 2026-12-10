@@ -16,6 +16,28 @@ export type Priority = 'low' | 'normal' | 'high' | 'urgent';
 export type SortMode = 'manual' | 'label' | 'due' | 'priority' | 'alpha';
 
 /**
+ * Optional per-task fields a project or list can opt into. Off by default so
+ * specialized fields like `cost` never clutter everyday lists or Inbox tasks.
+ */
+export const OPTIONAL_TASK_FIELDS = ['cost'] as const;
+export type OptionalTaskField = (typeof OPTIONAL_TASK_FIELDS)[number];
+
+export interface OptionalFieldMeta {
+	id: OptionalTaskField;
+	label: string;
+	description: string;
+}
+
+/** Human labels and hints for the Create/Edit container modal checkboxes. */
+export const OPTIONAL_FIELD_OPTIONS: readonly OptionalFieldMeta[] = [
+	{
+		id: 'cost',
+		label: 'Cost',
+		description: 'Track item prices and show column and board spend totals.'
+	}
+];
+
+/**
  * The semantic role of a Kanban column. `done` marks a completion lane (e.g.
  * Purchased); `rejected` marks a lane that never completes a card (e.g.
  * Rejected); `default` falls back to the column title.
@@ -333,6 +355,8 @@ export interface Container {
 	defaultView: ViewMode;
 	/** The persisted ordering everyone in the household sees. */
 	sortMode: SortMode;
+	/** Optional per-task fields enabled on this container (e.g. `['cost']`). */
+	enabledFields?: OptionalTaskField[];
 	/** For lists nested inside a project; null for a top-level list. */
 	projectId: number | null;
 	ownerUserId: string;
@@ -424,6 +448,7 @@ export interface TemplateTask {
 export interface TemplateBlueprint {
 	columns: TemplateColumn[];
 	tasks: TemplateTask[];
+	enabledFields?: OptionalTaskField[];
 }
 
 /** A built-in gallery or custom template, in one canonical camelCase shape. */

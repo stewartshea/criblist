@@ -86,10 +86,11 @@
 		return cents / 100;
 	}
 	function columnCostText(items: Task[]): string {
-		return pricedCount(items) > 0 ? formatCost(costTotal(items)) : '';
+		return costEnabled && pricedCount(items) > 0 ? formatCost(costTotal(items)) : '';
 	}
-	$: boardPricedCount = pricedCount(visibleTasks);
-	$: boardCostText = boardPricedCount > 0 ? formatCost(costTotal(visibleTasks)) : '';
+	$: costEnabled = (container.enabledFields ?? []).includes('cost');
+	$: boardPricedCount = costEnabled ? pricedCount(visibleTasks) : 0;
+	$: boardCostText = costEnabled && boardPricedCount > 0 ? formatCost(costTotal(visibleTasks)) : '';
 
 	function onDragStart(event: DragEvent, task: Task) {
 		dragTaskId = task.id;
@@ -237,7 +238,7 @@
 						? `/${group.column.wipLimit}`
 						: ''}</span
 				>
-				{#if columnCostText(group.items)}
+				{#if costEnabled && columnCostText(group.items)}
 					<span class="rounded-full bg-surface px-1.5 text-[11px] font-bold text-ink-soft tabular-nums">
 						{columnCostText(group.items)}
 					</span>

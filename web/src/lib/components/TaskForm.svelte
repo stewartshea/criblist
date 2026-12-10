@@ -47,6 +47,11 @@
 	// safe links extracted from its notes.
 	$: comments = task ? ($appStore.comments[task.id] ?? []) : [];
 	$: noteLinks = extractSafeUrls(notes);
+	// Optional task fields only render when enabled on the task's container —
+	// or if the task already carries a saved value (so existing data stays editable).
+	$: showCostField =
+		(container?.enabledFields ?? []).includes('cost') ||
+		(task?.cost !== null && task?.cost !== undefined);
 
 	let lastId = 0;
 	let title = '';
@@ -344,24 +349,26 @@
 			{/if}
 		</div>
 
-		<div>
-			<label class={fieldLabel} for="task-cost">Cost</label>
-			<div class="relative">
-				<span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-ink-soft">$</span>
-				<input
-					id="task-cost"
-					type="number"
-					min="0"
-					step="0.01"
-					inputmode="decimal"
-					class="{control} pl-7 tabular-nums"
-					placeholder="Optional, e.g. 49.99"
-					bind:value={costText}
-					on:blur={saveCost}
-					on:keydown={onCostKeydown}
-				/>
+		{#if showCostField}
+			<div>
+				<label class={fieldLabel} for="task-cost">Cost</label>
+				<div class="relative">
+					<span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-ink-soft">$</span>
+					<input
+						id="task-cost"
+						type="number"
+						min="0"
+						step="0.01"
+						inputmode="decimal"
+						class="{control} pl-7 tabular-nums"
+						placeholder="Optional, e.g. 49.99"
+						bind:value={costText}
+						on:blur={saveCost}
+						on:keydown={onCostKeydown}
+					/>
+				</div>
 			</div>
-		</div>
+		{/if}
 
 		<div>
 			<p class={fieldLabel}>Shared with</p>

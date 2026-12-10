@@ -13,6 +13,32 @@ export type Priority = 'low' | 'normal' | 'high' | 'urgent';
 /** A persisted container ordering. `manual` is the existing `position` order. */
 export type SortMode = 'manual' | 'label' | 'due' | 'priority' | 'alpha';
 /**
+ * Optional per-task fields a container (project or list) can opt into.
+ * Keeping these off by default prevents specialized fields like `cost` from
+ * cluttering everyday lists (Groceries, Chores, Inbox) while establishing one
+ * clean registry as more optional fields are added in the future.
+ */
+export const OPTIONAL_TASK_FIELDS = ['cost'] as const;
+export type OptionalTaskField = (typeof OPTIONAL_TASK_FIELDS)[number];
+const OPTIONAL_TASK_FIELD_SET = new Set<string>(OPTIONAL_TASK_FIELDS);
+
+/** Filter & dedupe an arbitrary list of field slugs into known optional fields. */
+export function normalizeEnabledFields(raw: unknown): OptionalTaskField[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<OptionalTaskField>();
+  const out: OptionalTaskField[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    if (!OPTIONAL_TASK_FIELD_SET.has(item)) continue;
+    const field = item as OptionalTaskField;
+    if (seen.has(field)) continue;
+    seen.add(field);
+    out.push(field);
+  }
+  return out;
+}
+
+/**
  * The semantic role of a Kanban column. `done` marks the lane that completes a
  * card (e.g. Purchased); `rejected` marks a lane that never completes a card
  * (e.g. Rejected). `default` falls back to the column's title.
@@ -66,6 +92,7 @@ export function projectShape(row: any) {
     ownerUserId: row.owner_user_id,
     defaultView: row.default_view,
     sortMode: (row.sort_mode ?? 'manual') as SortMode,
+    enabledFields: normalizeEnabledFields(parseJson<string[]>(row.enabled_fields_json, [])),
     sourceTemplateId:
       row.source_template_id === null || row.source_template_id === undefined
         ? null
@@ -89,6 +116,7 @@ export function listShape(row: any) {
     ownerUserId: row.owner_user_id,
     defaultView: row.default_view,
     sortMode: (row.sort_mode ?? 'manual') as SortMode,
+    enabledFields: normalizeEnabledFields(parseJson<string[]>(row.enabled_fields_json, [])),
     sourceTemplateId:
       row.source_template_id === null || row.source_template_id === undefined
         ? null
@@ -247,6 +275,7 @@ export interface CreateProjectInput {
   ownerUserId: string;
   defaultView?: ProjectView;
   sortMode?: SortMode;
+  enabledFields?: OptionalTaskField[];
   position?: number;
   columns?: Array<ColumnInput | string> | null;
   /** The custom template this project was instantiated from, if any. */
@@ -255,9 +284,10 @@ export interface CreateProjectInput {
 
 export async function createProject(db: SqliteFacade, input: CreateProjectInput): Promise<number> {
   const now = isoNow();
+  const enabledFields = normalizeEnabledFields(input.enabledFields ?? []);
   const res = await db.execute({
-    sql: `INSERT INTO projects (title, description, icon, color, visibility, owner_user_id, default_view, sort_mode, source_template_id, position, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    sql: `INSERT INTO projects (title, description, icon, color, visibility, owner_user_id, default_view, sort_mode, enabled_fields_json, source_template_id, position, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     args: [
       input.title,
       input.description ?? null,
@@ -267,6 +297,7 @@ export async function createProject(db: SqliteFacade, input: CreateProjectInput)
       input.ownerUserId,
       input.defaultView ?? 'board',
       input.sortMode ?? 'manual',
+      JSON.stringify(enabledFields),
       input.sourceTemplateId ?? null,
       input.position ?? 0,
       now,
@@ -291,6 +322,7 @@ export interface CreateListInput {
   ownerUserId: string;
   defaultView?: ProjectView;
   sortMode?: SortMode;
+  enabledFields?: OptionalTaskField[];
   position?: number;
   columns?: Array<ColumnInput | string> | null;
   /** The custom template this list was instantiated from, if any. */
@@ -299,9 +331,10 @@ export interface CreateListInput {
 
 export async function createList(db: SqliteFacade, input: CreateListInput): Promise<number> {
   const now = isoNow();
+  const enabledFields = normalizeEnabledFields(input.enabledFields ?? []);
   const res = await db.execute({
-    sql: `INSERT INTO lists (project_id, title, icon, color, visibility, owner_user_id, default_view, sort_mode, source_template_id, position, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    sql: `INSERT INTO lists (project_id, title, icon, color, visibility, owner_user_id, default_view, sort_mode, enabled_fields_json, source_template_id, position, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     args: [
       input.projectId ?? null,
       input.title,
@@ -311,6 +344,7 @@ export async function createList(db: SqliteFacade, input: CreateListInput): Prom
       input.ownerUserId,
       input.defaultView ?? 'list',
       input.sortMode ?? 'manual',
+      JSON.stringify(enabledFields),
       input.sourceTemplateId ?? null,
       input.position ?? 0,
       now,

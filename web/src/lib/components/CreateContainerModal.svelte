@@ -9,7 +9,9 @@
 	import {
 		DEFAULT_LIST_COLUMNS,
 		DEFAULT_PROJECT_COLUMNS,
+		OPTIONAL_FIELD_OPTIONS,
 		type ContainerKind,
+		type OptionalTaskField,
 		type ViewMode,
 		type Visibility
 	} from '$lib/types';
@@ -35,6 +37,7 @@
 	let color: string | null = null;
 	let defaultView: ViewMode = 'list';
 	let columns: string[] = [...DEFAULT_LIST_COLUMNS];
+	let enabledFields: OptionalTaskField[] = [];
 	let creating = false;
 
 	let lastOpen = false;
@@ -48,7 +51,14 @@
 		defaultView = kind === 'project' ? 'board' : 'list';
 		icon = kind === 'project' ? 'kanban' : 'list-checks';
 		columns = [...(kind === 'project' ? DEFAULT_PROJECT_COLUMNS : DEFAULT_LIST_COLUMNS)];
+		enabledFields = [];
 		lastKind = kind;
+	}
+
+	function toggleField(field: OptionalTaskField) {
+		enabledFields = enabledFields.includes(field)
+			? enabledFields.filter((f) => f !== field)
+			: [...enabledFields, field];
 	}
 
 	// Re-initialise each time the modal opens from a fresh default.
@@ -99,6 +109,7 @@
 				color,
 				visibility,
 				defaultView,
+				enabledFields,
 				columns: cleanColumns
 			});
 			if (created) uiActions.closeCreate();
@@ -247,6 +258,28 @@
 			>
 				<Plus size={15} strokeWidth={2.4} /> Add column
 			</button>
+		</div>
+
+		<div>
+			<p class={label}>Optional task fields <span class="font-normal normal-case text-ink-soft">(off by default)</span></p>
+			<div class="space-y-1.5">
+				{#each OPTIONAL_FIELD_OPTIONS as opt (opt.id)}
+					<label
+						class="flex min-h-[44px] cursor-pointer items-start gap-3 rounded-xl border border-line-soft bg-surface px-3 py-2.5 hover:border-line"
+					>
+						<input
+							type="checkbox"
+							class="mt-0.5 h-4 w-4 rounded border-line text-primary focus:ring-accent"
+							checked={enabledFields.includes(opt.id)}
+							on:change={() => toggleField(opt.id)}
+						/>
+						<span class="min-w-0 flex-1">
+							<span class="block text-sm font-semibold text-ink">{opt.label}</span>
+							<span class="block text-xs text-ink-soft">{opt.description}</span>
+						</span>
+					</label>
+				{/each}
+			</div>
 		</div>
 
 		<div class="flex justify-end gap-2 pt-1">
