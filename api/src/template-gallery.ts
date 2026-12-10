@@ -28,6 +28,8 @@ interface TaskSeed {
   notes?: string | null;
   priority?: TemplateTask['priority'];
   labels?: string[];
+  /** An optional currency amount (stored as exact integer cents on the task). */
+  cost?: number | null;
   columnIndex?: number | null;
   dueOffsetDays?: number | null;
   subtasks?: Array<string | { title: string; position?: number }>;
@@ -40,6 +42,7 @@ function task(seed: TaskSeed): TemplateTask {
     notes: seed.notes ?? null,
     priority: seed.priority ?? 'normal',
     labels: seed.labels ?? [],
+    cost: seed.cost ?? null,
     columnIndex: seed.columnIndex ?? null,
     dueOffsetDays: seed.dueOffsetDays ?? null,
     subtasks: (seed.subtasks ?? []).map((sub, index) =>
@@ -634,6 +637,59 @@ export const BUILTIN_TEMPLATES: TemplateRecord[] = [
         labels: ['planting'],
         columnIndex: 2,
         subtasks: ['Lay drip lines', 'Mulch the beds'],
+      },
+    ],
+  }),
+  builtin({
+    id: 'builtin:gift-shopping-board',
+    title: 'Gift Research & Shopping Board',
+    description:
+      'Research gift ideas per person, accept or reject them with notes, and track a running spend. Uses for:/store: labels and a numeric cost so the board rolls up by recipient.',
+    category: 'Hosting & Events',
+    kind: 'project',
+    icon: 'gift',
+    color: 'accent',
+    defaultView: 'board',
+    sortMode: 'label',
+    columns: [
+      { title: 'Proposed', position: 0, role: 'default' },
+      { title: 'Accepted', position: 1, role: 'default' },
+      { title: 'Purchased', position: 2, role: 'done' },
+      { title: 'Rejected', position: 3, role: 'rejected' },
+    ],
+    tasks: [
+      {
+        title: 'Cozy reading lamp',
+        notes:
+          'Warm, dimmable light for late reading. Comes in oak or walnut — she likes walnut. Reviews praise the build quality.',
+        labels: ['for:Mom', 'store:Local'],
+        cost: 65,
+        columnIndex: 0,
+        subtasks: ['Check the shade color', 'Compare two finishes'],
+      },
+      {
+        title: 'Trail running vest',
+        notes:
+          '10L vest with soft flasks for weekend runs. He is between a medium and a large — order both and return one.',
+        labels: ['for:Alex', 'store:Amazon'],
+        cost: 120,
+        columnIndex: 1,
+        subtasks: ['Confirm the size chart', 'Check the return window'],
+      },
+      {
+        title: 'Family board-game night set',
+        notes:
+          'A cooperative game the whole family can play in under an hour. See the rulebook: https://example.com/games/coop-kit',
+        labels: ['for:Family', 'store:Local'],
+        cost: 45,
+        columnIndex: 0,
+      },
+      {
+        title: 'Espresso bean subscription',
+        notes: 'A three-month bag subscription. She already owns a grinder, so beans only.',
+        labels: ['for:Grandma', 'store:Online'],
+        cost: 54,
+        columnIndex: 0,
       },
     ],
   }),

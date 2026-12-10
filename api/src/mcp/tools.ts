@@ -118,6 +118,68 @@ function taskMatchesQuery(task: RouteTask, query: string): boolean {
   );
 }
 
+/** The facet key of a `key:value` label, lowercased, or null for a plain label. */
+function labelFacetKey(label: string): string | null {
+  const idx = label.indexOf(':');
+  if (idx <= 0) return null;
+  return label.slice(0, idx).trim().toLowerCase() || null;
+}
+
+/**
+ * Faceted label matching, mirroring the web board: plain labels are OR-matched
+ * among themselves (a single backwards-compatible group), and each `key:` forms
+ * its own group that is OR within and AND across. An empty filter passes all.
+ */
+function taskMatchesLabelFilter(task: RouteTask, wanted: string[]): boolean {
+  if (wanted.length === 0) return true;
+  const labels = new Set((task.labels ?? []).map((l) => l.trim().toLowerCase()).filter(Boolean));
+  const plain = new Set<string>();
+  const facets = new Map<string, Set<string>>();
+  for (const raw of wanted) {
+    const clean = raw.trim().toLowerCase();
+    if (!clean) continue;
+    const key = labelFacetKey(clean);
+    if (key === null) plain.add(clean);
+    else {
+      const set = facets.get(key) ?? new Set<string>();
+      set.add(clean);
+      facets.set(key, set);
+    }
+  }
+  if (plain.size > 0 && ![...plain].some((l) => labels.has(l))) return false;
+  for (const values of facets.values()) {
+    if (![...values].some((l) => labels.has(l))) return false;
+  }
+  return true;
+}
+
+/** A map of every visible column id -> its route shape. */
+function columnsById(bootstrap: BootstrapData): Map<number, RouteColumn> {
+  const map = new Map<number, RouteColumn>();
+  for (const container of [...bootstrap.projects, ...bootstrap.lists]) {
+    for (const column of container.columns ?? []) map.set(column.id, column);
+  }
+  return map;
+}
+
+/** Fetch each task's full comment thread through the comments route. */
+async function fetchCommentsForTasks(
+  ctx: ToolContext,
+  taskIds: number[],
+): Promise<Map<number, Array<Record<string, unknown>>>> {
+  const entries = await Promise.all(
+    taskIds.map(async (id) => {
+      const res = await callFamilyRoute<{ comments: Array<Record<string, unknown>> }>({
+        ...ctx,
+        path: `/api/v1/tasks/${id}/comments`,
+        tool: 'task_comments',
+      });
+      return [id, res.comments ?? []] as const;
+    }),
+  );
+  return new Map(entries);
+}
+
 /** A case-insensitive label key: trimmed and lowercased, so `Costco`/`costco` merge. */
 function labelKey(label: string): string {
   return label.trim().toLowerCase();
@@ -358,17 +420,24 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     {
       title: 'List tasks',
       description:
-        'Search and filter tasks. Combine list_id, project_id, column_id, smart_view, completed, visibility, query (substring of title/notes) and label. Order with sort_by and restrict to untagged work with unlabeled_only.',
+        'Search and filter tasks. Combine list_id, project_id, column_id, column_title, smart_view, completed, visibility, query (substring of title/notes), label, labels (faceted: OR within a key, AND across keys) and label_prefix (e.g. "for:"). Order with sort_by and restrict to untagged work with unlabeled_only. Set include_comments to embed each task’s feedback thread.',
       inputSchema: {
         list_id: z.number().int().positive().optional().describe('Only tasks in this list'),
         project_id: z.number().int().positive().optional().describe('Only tasks in this project'),
         column_id: z.number().int().positive().optional().describe('Only tasks in this Kanban column'),
+        column_title: z.string().optional().describe('Only tasks in a column with this title (e.g. "Rejected")'),
         smart_view: SMART_VIEW.optional().describe('A smart view: my_day, starred, inbox, assigned, upcoming'),
         completed: z.boolean().optional().describe('Filter by completion (omit for both)'),
         visibility: VISIBILITY.optional().describe('Filter by visibility (private/family)'),
         query: z.string().optional().describe('Case-insensitive substring match on title, notes, labels, or subtask titles'),
-        label: z.string().optional().describe('Only tasks carrying this label'),
+        label: z.string().optional().describe('Only tasks carrying this exact label (case-insensitive)'),
+        labels: z
+          .array(z.string())
+          .optional()
+          .describe('Faceted label filter: OR within the same key (for:Mom + for:Dad), AND across different keys (for:Mom + store:Amazon); plain labels OR-match'),
+        label_prefix: z.string().optional().describe('Only tasks with a label starting with this prefix, e.g. "for:" or "price:"'),
         unlabeled_only: z.boolean().optional().describe('Only tasks carrying no labels'),
+        include_comments: z.boolean().optional().describe('Embed each task’s full comment thread (default false)'),
         sort_by: SORT_MODE.optional().describe(
           'Order results: manual (position), label (first label A–Z, unlabeled last), due, priority (urgent→low), alpha (title A–Z)',
         ),
@@ -376,19 +445,48 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
       },
       annotations: READ,
     },
-    async ({ list_id, project_id, column_id, smart_view, completed, visibility, query, label, unlabeled_only, sort_by, limit }) => {
+    async ({
+      list_id,
+      project_id,
+      column_id,
+      column_title,
+      smart_view,
+      completed,
+      visibility,
+      query,
+      label,
+      labels,
+      label_prefix,
+      unlabeled_only,
+      include_comments,
+      sort_by,
+      limit,
+    }) => {
       try {
         const bootstrap = await fetchBootstrap(ctx);
         const today = todayIso();
+        const columns = columnsById(bootstrap);
         let tasks = bootstrap.tasks.filter((t) => ctx.allowPrivate || t.visibility === 'family');
 
         if (list_id !== undefined) tasks = tasks.filter((t) => t.listId === list_id);
         if (project_id !== undefined) tasks = tasks.filter((t) => t.projectId === project_id);
         if (column_id !== undefined) tasks = tasks.filter((t) => t.columnId === column_id);
+        if (column_title) {
+          const wanted = column_title.trim().toLowerCase();
+          tasks = tasks.filter((t) => {
+            const title = t.columnId !== null ? columns.get(t.columnId)?.title : undefined;
+            return title ? title.trim().toLowerCase() === wanted : false;
+          });
+        }
         if (completed !== undefined) tasks = tasks.filter((t) => t.completed === completed);
         if (visibility !== undefined) tasks = tasks.filter((t) => t.visibility === visibility);
         if (query) tasks = tasks.filter((t) => taskMatchesQuery(t, query));
         if (label) tasks = tasks.filter((t) => t.labels.some((l) => l.toLowerCase() === label.toLowerCase()));
+        if (labels && labels.length > 0) tasks = tasks.filter((t) => taskMatchesLabelFilter(t, labels));
+        if (label_prefix) {
+          const prefix = label_prefix.toLowerCase();
+          tasks = tasks.filter((t) => (t.labels ?? []).some((l) => l.toLowerCase().startsWith(prefix)));
+        }
         if (unlabeled_only) tasks = tasks.filter((t) => (t.labels ?? []).length === 0);
         if (smart_view) {
           tasks = tasks.filter((t) => {
@@ -410,6 +508,17 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         if (sort_by) tasks = [...tasks].sort((a, b) => compareTasks(a, b, sort_by));
 
         const capped = tasks.slice(0, limit ?? 200);
+        if (include_comments && capped.length > 0) {
+          const commentsByTask = await fetchCommentsForTasks(
+            ctx,
+            capped.map((t) => t.id),
+          );
+          return jsonResult({
+            tasks: capped.map((t) => ({ ...t, comments: commentsByTask.get(t.id) ?? [] })),
+            count: capped.length,
+            total: tasks.length,
+          });
+        }
         return jsonResult({ tasks: capped, count: capped.length, total: tasks.length });
       } catch (err) {
         return toolError(err);
@@ -421,7 +530,8 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     'get_task',
     {
       title: 'Get a task',
-      description: 'Full detail for one task: its fields, subtasks, current column and assignee.',
+      description:
+        'Full detail for one task: its fields, subtasks, current column, assignee, and its complete comment/feedback thread.',
       inputSchema: {
         task_id: z.number().int().positive().describe('The task id'),
       },
@@ -438,10 +548,16 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         const assignee = task.assignedToUserId
           ? bootstrap.members.find((m) => m.userId === task.assignedToUserId) ?? null
           : null;
+        const commentsRes = await callFamilyRoute<{ comments: Array<Record<string, unknown>> }>({
+          ...ctx,
+          path: `/api/v1/tasks/${task_id}/comments`,
+          tool: 'get_task',
+        });
         return jsonResult({
           task,
-          column: column ? { id: column.id, title: column.title } : null,
+          column: column ? { id: column.id, title: column.title, role: column.role ?? 'default' } : null,
           assignee: assignee ? { id: assignee.id, name: assignee.name, email: assignee.email } : null,
+          comments: commentsRes.comments ?? [],
         });
       } catch (err) {
         return toolError(err);
@@ -540,6 +656,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         my_day: z.boolean().optional().describe('Add the task to My Day'),
         visibility: VISIBILITY.optional().describe('private | family (defaults to the parent list/project)'),
         labels: z.array(z.string()).optional().describe('Labels to attach'),
+        cost: z.number().min(0).nullish().describe('Optional cost/price (e.g. 65 or 49.99), stored as exact cents'),
         subtasks: z.array(z.string()).optional().describe('Subtask titles to create with the task'),
       },
       annotations: WRITE,
@@ -589,6 +706,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
               myDayDate: args.my_day ? todayIso() : null,
               dueDate: args.due_date ?? null,
               labels: args.labels,
+              cost: args.cost ?? null,
             },
             tool: 'create_task',
           });
@@ -634,6 +752,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         labels: z.array(z.string()).optional().describe('Replace every label on the task'),
         add_labels: z.array(z.string()).optional().describe('Add labels, skipping any that already exist (case-insensitive)'),
         remove_labels: z.array(z.string()).optional().describe('Remove labels by name (case-insensitive)'),
+        cost: z.number().min(0).nullish().describe('Set the optional cost/price (null clears it)'),
         visibility: VISIBILITY.optional(),
       },
       annotations: UPDATE,
@@ -679,6 +798,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           else if (args.add_labels !== undefined || args.remove_labels !== undefined) {
             body.labels = mergeLabels(task.labels ?? [], args.add_labels ?? [], args.remove_labels ?? []);
           }
+          if (args.cost !== undefined) body.cost = args.cost;
           if (args.visibility !== undefined) body.visibility = args.visibility;
 
           const updated = await callFamilyRoute<{ task: RouteTask }>({
@@ -701,15 +821,16 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     {
       title: 'Move a task to a Kanban column',
       description:
-        'Move a task card to a column by id or title (e.g. "In Progress", "Done"). Moving to the "Done" column marks the task complete and moving out of it reopens the task.',
+        'Move a task card to a column by id or title (e.g. "In Progress", "Purchased"). Moving to a completion column marks the task complete; moving out reopens it; a rejected column never completes it. Pass comment to leave a note with a "From → To" transition in one call.',
       inputSchema: {
         task_id: z.number().int().positive().describe('The task id'),
         column_id: z.number().int().positive().optional().describe('Destination column id'),
         column_title: z.string().optional().describe('Destination column title (used when column_id is absent)'),
+        comment: z.string().max(4000).optional().describe('Optional note to attach, recorded with the transition'),
       },
       annotations: UPDATE,
     },
-    async ({ task_id, column_id, column_title }) => {
+    async ({ task_id, column_id, column_title, comment }) => {
       try {
         return await withWrite(ctx, async () => {
           if (column_id === undefined && !column_title) {
@@ -735,6 +856,10 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
             destination = match.id;
           }
 
+          const columns = columnsForTask(bootstrap, task);
+          const fromColumn = columns.find((c) => c.id === task.columnId) ?? null;
+          const toColumn = columns.find((c) => c.id === destination) ?? null;
+
           const updated = await callFamilyRoute<{ task: RouteTask }>({
             ...ctx,
             path: `/api/v1/tasks/${task_id}`,
@@ -742,7 +867,20 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
             body: { columnId: destination },
             tool: 'move_task_column',
           });
-          return jsonResult({ task: updated.task });
+
+          let postedComment: Record<string, unknown> | null = null;
+          if (comment && comment.trim()) {
+            const transition = `${fromColumn?.title ?? 'Unknown'} → ${toColumn?.title ?? 'Unknown'}`;
+            const res = await callFamilyRoute<{ comment: Record<string, unknown> }>({
+              ...ctx,
+              path: `/api/v1/tasks/${task_id}/comments`,
+              method: 'POST',
+              body: { body: comment.trim(), transition, authorKind: 'agent' },
+              tool: 'move_task_column',
+            });
+            postedComment = res.comment;
+          }
+          return jsonResult({ task: updated.task, comment: postedComment });
         });
       } catch (err) {
         return toolError(err);
@@ -988,6 +1126,288 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
             updated.push(res.task);
           }
           return jsonResult({ tasks: updated, count: updated.length });
+        });
+      } catch (err) {
+        return toolError(err);
+      }
+    },
+  );
+
+  // ── Task feedback & column management ──────────────────────────────────────
+
+  server.registerTool(
+    'list_task_comments',
+    {
+      title: 'List a task’s comments',
+      description: 'The full chronological feedback/decision thread for one visible task.',
+      inputSchema: {
+        task_id: z.number().int().positive().describe('The task id'),
+      },
+      annotations: READ,
+    },
+    async ({ task_id }) => {
+      try {
+        const bootstrap = await fetchBootstrap(ctx);
+        const task = bootstrap.tasks.find((t) => t.id === task_id);
+        if (!task || (!ctx.allowPrivate && task.visibility === 'private')) {
+          throw new McpScopeError(`Task ${task_id} was not found.`);
+        }
+        const res = await callFamilyRoute<{ comments: Array<Record<string, unknown>> }>({
+          ...ctx,
+          path: `/api/v1/tasks/${task_id}/comments`,
+          tool: 'list_task_comments',
+        });
+        const comments = res.comments ?? [];
+        return jsonResult({ task_id, comments, count: comments.length });
+      } catch (err) {
+        return toolError(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    'add_task_comment',
+    {
+      title: 'Add a task comment',
+      description:
+        'Append a note to a task’s feedback thread — a rejection reason, an acceptance rationale, or a research update. Defaults author_kind to "agent". Optionally record a transition such as "Proposed → Rejected".',
+      inputSchema: {
+        task_id: z.number().int().positive().describe('The task id'),
+        body: z.string().min(1).max(4000).describe('The comment text'),
+        transition: z.string().max(200).nullish().describe('Optional transition label, e.g. "Proposed → Rejected"'),
+        author_kind: z.enum(['user', 'agent']).optional().describe('user | agent (default agent)'),
+      },
+      annotations: WRITE,
+    },
+    async ({ task_id, body, transition, author_kind }) => {
+      try {
+        return await withWrite(ctx, async () => {
+          const bootstrap = await fetchBootstrap(ctx);
+          const task = bootstrap.tasks.find((t) => t.id === task_id);
+          if (!task || (!ctx.allowPrivate && task.visibility === 'private')) {
+            throw new McpScopeError(`Task ${task_id} was not found.`);
+          }
+          const res = await callFamilyRoute<{ comment: Record<string, unknown> }>({
+            ...ctx,
+            path: `/api/v1/tasks/${task_id}/comments`,
+            method: 'POST',
+            body: { body, transition: transition ?? null, authorKind: author_kind ?? 'agent' },
+            tool: 'add_task_comment',
+          });
+          return jsonResult({ comment: res.comment });
+        });
+      } catch (err) {
+        return toolError(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    'manage_columns',
+    {
+      title: 'Manage Kanban columns',
+      description:
+        'Add, update (title, role, wip_limit, position) or delete a column on a visible list or project. Roles: default | done (completes a card, e.g. Purchased) | rejected (never completes, e.g. Rejected).',
+      inputSchema: {
+        kind: KIND.describe('list or project'),
+        container_id: z.number().int().positive().describe('The container id'),
+        action: z.enum(['add', 'update', 'delete']).describe('What to do'),
+        column_id: z.number().int().positive().optional().describe('Required for update/delete'),
+        title: z.string().min(1).optional().describe('Required for add; new title for update'),
+        role: z.enum(['default', 'done', 'rejected']).optional().describe('Semantic lane role'),
+        wip_limit: z.number().int().nullish().describe('Work-in-progress limit'),
+        position: z.number().int().optional().describe('Ordering position'),
+      },
+      annotations: WRITE,
+    },
+    async ({ kind, container_id, action, column_id, title, role, wip_limit, position }) => {
+      try {
+        return await withWrite(ctx, async () => {
+          const bootstrap = await fetchBootstrap(ctx);
+          const container = allContainers(bootstrap).find(
+            ({ kind: k, container: c }) => k === kind && c.id === container_id,
+          )?.container;
+          if (!container || (!ctx.allowPrivate && container.visibility === 'private')) {
+            throw new McpScopeError(`Container ${container_id} was not found.`);
+          }
+
+          if (action === 'add') {
+            if (!title) throw new McpScopeError('A title is required to add a column.');
+            const res = await callFamilyRoute<{ column: RouteColumn }>({
+              ...ctx,
+              path: '/api/v1/columns',
+              method: 'POST',
+              body: {
+                listId: kind === 'list' ? container_id : null,
+                projectId: kind === 'project' ? container_id : null,
+                title,
+                role,
+                wipLimit: wip_limit ?? null,
+                position,
+              },
+              tool: 'manage_columns',
+            });
+            return jsonResult({ column: res.column });
+          }
+
+          if (column_id === undefined) {
+            throw new McpScopeError(`column_id is required to ${action} a column.`);
+          }
+          if (!(container.columns ?? []).some((c) => c.id === column_id)) {
+            throw new McpScopeError(`Column ${column_id} does not belong to container ${container_id}.`);
+          }
+
+          if (action === 'update') {
+            const body: Record<string, unknown> = {};
+            if (title !== undefined) body.title = title;
+            if (role !== undefined) body.role = role;
+            if (wip_limit !== undefined) body.wipLimit = wip_limit;
+            if (position !== undefined) body.position = position;
+            const res = await callFamilyRoute<{ column: RouteColumn }>({
+              ...ctx,
+              path: `/api/v1/columns/${column_id}`,
+              method: 'PATCH',
+              body,
+              tool: 'manage_columns',
+            });
+            return jsonResult({ column: res.column });
+          }
+
+          await callFamilyRoute({
+            ...ctx,
+            path: `/api/v1/columns/${column_id}`,
+            method: 'DELETE',
+            tool: 'manage_columns',
+          });
+          return jsonResult({ deleted: column_id, container_id });
+        });
+      } catch (err) {
+        return toolError(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    'summarize_container',
+    {
+      title: 'Summarize a container’s spend & feedback',
+      description:
+        'Deterministic rollups for a visible list or project computed from each task’s exact `cost`: per-column counts and total spend, per-facet (default "for:") counts and spend broken down by column, tasks missing a cost or the facet, and the most recent feedback notes.',
+      inputSchema: {
+        kind: KIND.describe('list or project'),
+        container_id: z.number().int().positive().describe('The container id'),
+        facet_key: z.string().optional().describe('The label facet to break down by (default "for")'),
+      },
+      annotations: READ,
+    },
+    async ({ kind, container_id, facet_key }) => {
+      try {
+        const bootstrap = await fetchBootstrap(ctx);
+        const container = allContainers(bootstrap).find(
+          ({ kind: k, container: c }) => k === kind && c.id === container_id,
+        )?.container;
+        if (!container || (!ctx.allowPrivate && container.visibility === 'private')) {
+          throw new McpScopeError(`Container ${container_id} was not found.`);
+        }
+
+        const facetKey = (facet_key ?? 'for').replace(/:$/, '').trim().toLowerCase();
+        const tasks = bootstrap.tasks.filter(
+          (t) =>
+            (kind === 'project' ? t.projectId === container_id : t.listId === container_id) &&
+            (ctx.allowPrivate || t.visibility === 'family'),
+        );
+        const columns = columnsForParent(
+          bootstrap,
+          kind === 'list' ? container_id : null,
+          kind === 'project' ? container_id : null,
+        );
+        const columnTitle = (id: number | null): string =>
+          (id !== null ? columns.find((c) => c.id === id)?.title : undefined) ?? 'Unassigned';
+
+        interface Bucket {
+          count: number;
+          priced_count: number;
+          total: number;
+        }
+        const bump = (map: Map<string, Bucket>, key: string): Bucket => {
+          let bucket = map.get(key);
+          if (!bucket) {
+            bucket = { count: 0, priced_count: 0, total: 0 };
+            map.set(key, bucket);
+          }
+          return bucket;
+        };
+        const costOf = (t: RouteTask): number | null =>
+          typeof t.cost === 'number' ? t.cost : null;
+        const facetValueOf = (t: RouteTask): string | null => {
+          const match = (t.labels ?? []).find((l) => l.toLowerCase().startsWith(`${facetKey}:`));
+          if (!match) return null;
+          const value = match.slice(match.indexOf(':') + 1).trim();
+          return value || null;
+        };
+
+        const byColumn = new Map<string, Bucket>();
+        const byFacet = new Map<string, Map<string, Bucket>>();
+        const missingCostTaskIds: number[] = [];
+        const missingFacetTaskIds: number[] = [];
+
+        for (const t of tasks) {
+          const column = columnTitle(t.columnId);
+          const columnBucket = bump(byColumn, column);
+          columnBucket.count += 1;
+          const cost = costOf(t);
+          if (cost === null) {
+            missingCostTaskIds.push(t.id);
+          } else {
+            columnBucket.priced_count += 1;
+            columnBucket.total += cost;
+          }
+
+          const facetValue = facetValueOf(t);
+          if (facetValue === null) {
+            missingFacetTaskIds.push(t.id);
+          } else {
+            let perColumn = byFacet.get(facetValue);
+            if (!perColumn) {
+              perColumn = new Map<string, Bucket>();
+              byFacet.set(facetValue, perColumn);
+            }
+            const facetBucket = bump(perColumn, column);
+            facetBucket.count += 1;
+            if (cost !== null) {
+              facetBucket.priced_count += 1;
+              facetBucket.total += cost;
+            }
+          }
+        }
+
+        const commentsByTask = await fetchCommentsForTasks(ctx, tasks.map((t) => t.id));
+        const recentFeedback = tasks
+          .flatMap((t) =>
+            (commentsByTask.get(t.id) ?? []).map((c) => ({
+              task_id: t.id,
+              task_title: t.title,
+              column: columnTitle(t.columnId),
+              author_kind: c.authorKind ?? 'user',
+              author_name: c.authorName ?? null,
+              transition: c.transition ?? null,
+              body: c.body,
+              created_at: c.createdAt ?? null,
+            })),
+          )
+          .sort((a, b) => String(b.created_at ?? '').localeCompare(String(a.created_at ?? '')))
+          .slice(0, 20);
+
+        return jsonResult({
+          kind,
+          container_id,
+          facet_key: facetKey,
+          task_count: tasks.length,
+          byColumn: Object.fromEntries(byColumn),
+          byFacet: Object.fromEntries([...byFacet].map(([value, cols]) => [value, Object.fromEntries(cols)])),
+          missingCostTaskIds,
+          missingFacetTaskIds,
+          recentFeedback,
         });
       } catch (err) {
         return toolError(err);

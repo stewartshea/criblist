@@ -17,9 +17,10 @@
 		Maximize2,
 		Minimize2
 	} from 'lucide-svelte';
-	import { uiStore, uiActions, isDesktop, smartSortMode } from '$lib/stores/ui';
+	import { uiStore, uiActions, smartSortMode } from '$lib/stores/ui';
 	import {
 		appStore,
+		columnsFor,
 		containerActions,
 		containerById,
 		smartTasks,
@@ -38,7 +39,7 @@
 	import CalendarView from '$lib/components/CalendarView.svelte';
 	import SaveTemplateModal from '$lib/components/SaveTemplateModal.svelte';
 	import { SMART_VIEW_ICONS, type IconComponent } from '$lib/icons';
-	import { containerTitle } from '$lib/format';
+	import { containerTitle, formatCost } from '$lib/format';
 	import { SORT_MODE_OPTIONS } from '$lib/sort';
 	import type { SmartView, SortMode, TemplateRecord, ViewMode, Visibility } from '$lib/types';
 
@@ -59,12 +60,27 @@
 		container?.sourceTemplateId != null
 			? templateById($templatesStore, String(container.sourceTemplateId))
 			: null;
-	// Mobile always shows the list: a Kanban board needs a pointer and width to
-	// be usable, so a phone defaults to the Wunderlist checklist instead.
-	$: effectiveView = $isDesktop ? viewMode : 'list';
+	// Mobile can switch between List and Board too (a list still defaults to
+	// List). KanbanBoard carries its own mobile column switcher + snap track.
+	$: effectiveView = viewMode;
 	$: smartList = smart ? $smartTasks[smart] : [];
 	$: containerTasks = container ? tasksForContainer($appStore, container) : [];
 	$: openCount = containerTasks.filter((t) => !t.completed).length;
+
+	// Inline budget rollup for the header, shown only when tasks carry a cost.
+	$: boardRollup = container ? columnRollup(containerTasks, columnsFor(container)) : '';
+
+	function columnRollup(items: typeof containerTasks, columns: ReturnType<typeof columnsFor>): string {
+		const fallback = columns[0]?.id ?? null;
+		const parts: string[] = [];
+		for (const col of columns) {
+			const priced = items.filter((t) => (t.columnId ?? fallback) === col.id && typeof t.cost === 'number');
+			if (priced.length === 0) continue;
+			const total = priced.reduce((sum, t) => sum + (t.cost as number), 0);
+			parts.push(`${col.title} ${formatCost(total)}`);
+		}
+		return parts.join(' · ');
+	}
 
 	// The active sort: a container persists its own; a smart view keeps a local
 	// preference (defaulting to due-date order).
@@ -217,8 +233,11 @@
 		</span>
 		<div class="min-w-0">
 			<h1 class="truncate font-display text-xl font-bold text-ink">{containerTitle(container)}</h1>
-			<p class="flex items-center gap-1 text-sm text-ink-soft">
-				{openCount} open ·
+			<p class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm text-ink-soft">
+				<span>{openCount} open</span> ·
+				{#if boardRollup}
+					<span class="tabular-nums">{boardRollup}</span> ·
+				{/if}
 				{#if container.visibility === 'private'}
 					<span class="inline-flex items-center gap-1"><Lock size={13} strokeWidth={2.2} /> Private</span>
 				{:else}
@@ -239,11 +258,11 @@
 					<option value={opt.value}>{opt.label}</option>
 				{/each}
 			</select>
-			<!-- List/Board is a desktop-only choice; on a phone the list is the only view. -->
-			<div class="hidden md:block">
+			<!-- A compact List/Board switch, on mobile too; a list still defaults to List. -->
+			<div class="block">
 				<SegmentedControl
 					ariaLabel="View"
-					value={viewMode}
+					value={effectiveView}
 					options={[
 						{ value: 'list', label: 'List', icon: ListChecks },
 						{ value: 'board', label: 'Board', icon: KanbanSquare }

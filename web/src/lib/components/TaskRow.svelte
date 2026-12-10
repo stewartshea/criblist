@@ -5,7 +5,7 @@
 	import { Star, Check, Sun, Lock, Users, CalendarDays, Flag, FileText } from 'lucide-svelte';
 	import { containerOf, taskActions, appStore } from '$lib/stores/app';
 	import { uiActions } from '$lib/stores/ui';
-	import { containerTitle, dueTone, formatDue, labelColorClass, PRIORITY_LABEL } from '$lib/format';
+	import { containerTitle, dueTone, formatCost, formatDue, labelColorClass, PRIORITY_LABEL } from '$lib/format';
 	import { todayIso, type Member, type Task } from '$lib/types';
 	import Avatar from './Avatar.svelte';
 	import ContainerIcon from './ContainerIcon.svelte';
@@ -105,6 +105,10 @@
 				<span class="{pill} {task.priority === 'urgent' ? 'bg-danger text-danger-text' : 'bg-accent-soft text-ink'}">
 					<Flag size={11} strokeWidth={2.4} /> {PRIORITY_LABEL[task.priority]}
 				</span>
+			{/if}
+
+			{#if task.cost !== null && task.cost !== undefined}
+				<span class="{pill} bg-surface2 text-ink tabular-nums">{formatCost(task.cost)}</span>
 			{/if}
 
 			{#each task.labels as label (label)}

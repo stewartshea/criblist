@@ -20,6 +20,8 @@ import type { SqliteFacade } from './db-core';
 import {
   DEFAULT_LIST_COLUMNS,
   DEFAULT_PROJECT_COLUMNS,
+  centsToCost,
+  columnRoleFrom,
   columnShape,
   createList,
   createProject,
@@ -46,6 +48,8 @@ export const templateColumnSchema = z.object({
   color: z.string().nullish(),
   wipLimit: z.number().int().positive().nullish(),
   position: z.number().int().optional(),
+  /** The lane's semantic role: a completion or rejected lane, or `default`. */
+  role: z.enum(['default', 'done', 'rejected']).optional(),
 });
 
 export const templateSubtaskSchema = z.object({
@@ -58,6 +62,8 @@ export const templateTaskSchema = z.object({
   notes: z.string().max(10000).nullish(),
   priority: z.enum(['low', 'normal', 'high', 'urgent']).default('normal'),
   labels: z.array(z.string().trim().min(1).max(60)).default([]),
+  /** An optional currency amount; stored as exact integer cents on the task. */
+  cost: z.number().min(0).max(1_000_000).nullish(),
   columnIndex: z.number().int().min(0).nullish(),
   dueOffsetDays: z.number().int().min(-365).max(3650).nullish(),
   subtasks: z.array(templateSubtaskSchema).default([]),
@@ -603,6 +609,7 @@ export async function instantiateTemplate(
           title: column.title,
           color: column.color ?? null,
           wipLimit: column.wipLimit ?? null,
+          role: column.role ?? 'default',
           position: column.position ?? index,
         }))
       : template.kind === 'project'
@@ -663,6 +670,7 @@ export async function instantiateTemplate(
         ownerUserId: userId,
         priority: task.priority,
         labels: task.labels,
+        cost: task.cost ?? null,
         dueDate,
         completed: false,
         position,
@@ -749,6 +757,7 @@ export async function extractBlueprintFromContainer(
       title: String(row.title),
       color: row.color ?? null,
       wipLimit: row.wip_limit === null || row.wip_limit === undefined ? null : Number(row.wip_limit),
+      role: columnRoleFrom(row.role),
       position: index,
     };
   });
@@ -779,6 +788,7 @@ export async function extractBlueprintFromContainer(
     notes: row.notes ?? null,
     priority: normalizePriority(row.priority),
     labels: parseLabels(row.labels_json),
+    cost: centsToCost(row.cost_cents),
     columnIndex:
       row.column_id === null || row.column_id === undefined
         ? null

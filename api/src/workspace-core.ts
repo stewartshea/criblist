@@ -12,12 +12,24 @@ export type ProjectView = 'list' | 'board';
 export type Priority = 'low' | 'normal' | 'high' | 'urgent';
 /** A persisted container ordering. `manual` is the existing `position` order. */
 export type SortMode = 'manual' | 'label' | 'due' | 'priority' | 'alpha';
+/**
+ * The semantic role of a Kanban column. `done` marks the lane that completes a
+ * card (e.g. Purchased); `rejected` marks a lane that never completes a card
+ * (e.g. Rejected). `default` falls back to the column's title.
+ */
+export type ColumnRole = 'default' | 'done' | 'rejected';
+
+/** Column titles that imply a completion lane when no explicit role is set. */
+export const COMPLETION_COLUMN_TITLES = ['done', 'completed', 'complete', 'purchased'] as const;
+/** Column titles that imply a rejected/archived lane when no role is set. */
+export const REJECTED_COLUMN_TITLES = ['rejected', 'declined'] as const;
 
 export interface ColumnInput {
   title: string;
   color?: string | null;
   wipLimit?: number | null;
   position?: number;
+  role?: ColumnRole;
 }
 
 // A project is a Trello-style board with a fuller workflow up front.
@@ -97,7 +109,57 @@ export function columnShape(row: any) {
     title: row.title,
     color: row.color ?? null,
     wipLimit: row.wip_limit === null || row.wip_limit === undefined ? null : Number(row.wip_limit),
+    role: columnRoleFrom(row.role),
     position: Number(row.position ?? 0),
+    createdAt: row.created_at ?? null,
+  };
+}
+
+/** Normalize an arbitrary stored value into a known {@link ColumnRole}. */
+export function columnRoleFrom(raw: unknown): ColumnRole {
+  return raw === 'done' || raw === 'rejected' ? raw : 'default';
+}
+
+/** True when the column completes a card: role `done`, or a matching title. */
+export function isCompletionColumn(column: { role?: string | null; title?: string | null }): boolean {
+  const role = columnRoleFrom(column.role);
+  if (role === 'done') return true;
+  if (role === 'rejected') return false;
+  const title = String(column.title ?? '').trim().toLowerCase();
+  return (COMPLETION_COLUMN_TITLES as readonly string[]).includes(title);
+}
+
+/** True when the column is a rejected/archived lane: role `rejected`, or a title. */
+export function isRejectedColumn(column: { role?: string | null; title?: string | null }): boolean {
+  const role = columnRoleFrom(column.role);
+  if (role === 'rejected') return true;
+  if (role === 'done') return false;
+  const title = String(column.title ?? '').trim().toLowerCase();
+  return (REJECTED_COLUMN_TITLES as readonly string[]).includes(title);
+}
+
+/** Convert a currency amount to exact integer cents (or null when unset). */
+export function costToCents(cost: number | null | undefined): number | null {
+  if (cost === null || cost === undefined) return null;
+  return Math.round(cost * 100);
+}
+
+/** Convert exact integer cents back to a decimal currency amount. */
+export function centsToCost(cents: unknown): number | null {
+  if (cents === null || cents === undefined) return null;
+  return Number(cents) / 100;
+}
+
+/** The camelCase REST shape of one task feedback comment. */
+export function commentShape(row: any) {
+  return {
+    id: Number(row.id),
+    taskId: Number(row.task_id),
+    authorUserId: row.author_user_id,
+    authorName: row.author_name,
+    authorKind: row.author_kind === 'agent' ? 'agent' : 'user',
+    body: row.body,
+    transition: row.transition ?? null,
     createdAt: row.created_at ?? null,
   };
 }
@@ -131,6 +193,7 @@ export function taskShape(row: any, subtasks: unknown[] = []) {
     dueDate: row.due_date ?? null,
     recurrenceRule: row.recurrence_rule ?? null,
     labels: parseJson<string[]>(row.labels_json, []),
+    cost: centsToCost(row.cost_cents),
     completed: Number(row.completed) === 1,
     completedAt: row.completed_at ?? null,
     completedByUserId: row.completed_by_user_id ?? null,
@@ -158,14 +221,15 @@ export async function insertColumns(
   for (const column of columns) {
     const input: ColumnInput = typeof column === 'string' ? { title: column } : column;
     await db.execute({
-      sql: `INSERT INTO board_columns (list_id, project_id, title, color, wip_limit, position, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      sql: `INSERT INTO board_columns (list_id, project_id, title, color, wip_limit, role, position, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       args: [
         owner.listId ?? null,
         owner.projectId ?? null,
         input.title,
         input.color ?? null,
         input.wipLimit ?? null,
+        columnRoleFrom(input.role),
         input.position ?? position,
         now,
       ],
@@ -277,6 +341,7 @@ export interface CreateTaskInput {
   dueDate?: string | null;
   recurrenceRule?: string | null;
   labels?: string[];
+  cost?: number | null;
   completed?: boolean;
   position?: number;
 }
@@ -285,8 +350,8 @@ export async function createTask(db: SqliteFacade, input: CreateTaskInput): Prom
   const now = isoNow();
   const completed = input.completed ? 1 : 0;
   const res = await db.execute({
-    sql: `INSERT INTO tasks (list_id, project_id, column_id, title, notes, visibility, owner_user_id, assigned_to_user_id, priority, starred, my_day_date, due_date, recurrence_rule, labels_json, completed, completed_at, completed_by_user_id, position, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    sql: `INSERT INTO tasks (list_id, project_id, column_id, title, notes, visibility, owner_user_id, assigned_to_user_id, priority, starred, my_day_date, due_date, recurrence_rule, labels_json, cost_cents, completed, completed_at, completed_by_user_id, position, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     args: [
       input.listId ?? null,
       input.projectId ?? null,
@@ -302,6 +367,7 @@ export async function createTask(db: SqliteFacade, input: CreateTaskInput): Prom
       input.dueDate ?? null,
       input.recurrenceRule ?? null,
       JSON.stringify(input.labels ?? []),
+      costToCents(input.cost),
       completed,
       completed ? now : null,
       completed ? input.ownerUserId : null,

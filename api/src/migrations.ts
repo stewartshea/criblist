@@ -538,4 +538,55 @@ export const FAMILY_MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    // Semantic column roles, the optional scalar cost, and the append-only task
+    // feedback thread.
+    //
+    // `board_columns.role` marks a lane as a *completion* lane ('done', e.g.
+    // Purchased) or a *rejected/archived* lane ('rejected'). It is what lets a
+    // board like Proposed → Accepted → Purchased → Rejected mark a card complete
+    // when it reaches Purchased while never treating a Rejected card as done.
+    //
+    // `tasks.cost_cents` is an exact integer-cents price (NULL when unset), so
+    // a scalar value like a price never pollutes the label namespace. It is the
+    // pattern for future optional per-task fields.
+    //
+    // `task_comments` is a separate decision-feedback thread, distinct from
+    // `tasks.notes` (which holds the shared research detail): an agent proposes,
+    // a human accepts/rejects with rationale, and the rationale is never
+    // overwritten by a later research update. A comment inherits the task's
+    // privacy, so it needs no `visibility` of its own — the route always joins
+    // it back to a visible task.
+    //
+    // Guarded with `run` because SQLite has no ADD COLUMN IF NOT EXISTS: a file
+    // provisioned at v6 already carries the original columns and the adds must
+    // be a no-op rather than throw and block the open.
+    version: 7,
+    name: 'family-task-comments-cost-and-column-roles',
+    run: (raw) => {
+      const columnColumns = raw.pragma('table_info(board_columns)') as Array<{ name: string }>;
+      if (!columnColumns.some((c) => c.name === 'role')) {
+        raw.exec("ALTER TABLE board_columns ADD COLUMN role TEXT NOT NULL DEFAULT 'default'");
+      }
+
+      const taskColumns = raw.pragma('table_info(tasks)') as Array<{ name: string }>;
+      if (!taskColumns.some((c) => c.name === 'cost_cents')) {
+        raw.exec('ALTER TABLE tasks ADD COLUMN cost_cents INTEGER');
+      }
+
+      raw.exec(`
+        CREATE TABLE IF NOT EXISTS task_comments (
+          id             INTEGER PRIMARY KEY AUTOINCREMENT,
+          task_id        INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+          author_user_id TEXT NOT NULL,
+          author_name    TEXT NOT NULL,
+          author_kind    TEXT NOT NULL DEFAULT 'user' CHECK (author_kind IN ('user', 'agent')),
+          body           TEXT NOT NULL,
+          transition     TEXT,
+          created_at     TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_task_comments_task ON task_comments(task_id, created_at);
+      `);
+    },
+  },
 ];

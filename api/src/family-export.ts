@@ -14,6 +14,8 @@ import type { SqliteFacade } from './db-core';
 import { NAMESPACE_HOUSEHOLD_ID } from './db-core';
 import {
   columnShape,
+  commentShape,
+  costToCents,
   listShape,
   projectShape,
   subtaskShape,
@@ -77,6 +79,8 @@ const listSchema = z.object({
   updatedAt: nullableString,
 });
 
+const COLUMN_ROLE = z.enum(['default', 'done', 'rejected']);
+
 const columnSchema = z.object({
   id: z.number().int(),
   listId: z.number().int().nullish(),
@@ -84,7 +88,19 @@ const columnSchema = z.object({
   title: z.string().min(1),
   color: nullableString,
   wipLimit: z.number().int().nullish(),
+  role: COLUMN_ROLE.default('default'),
   position: z.number().default(0),
+  createdAt: nullableString,
+});
+
+const commentSchema = z.object({
+  id: z.number().int(),
+  taskId: z.number().int(),
+  authorUserId: nullableString,
+  authorName: nullableString,
+  authorKind: z.enum(['user', 'agent']).default('user'),
+  body: z.string().min(1),
+  transition: nullableString,
   createdAt: nullableString,
 });
 
@@ -113,6 +129,7 @@ const taskSchema = z.object({
   dueDate: nullableString,
   recurrenceRule: nullableString,
   labels: z.array(z.string()).default([]),
+  cost: z.number().min(0).nullish(),
   completed: z.boolean().default(false),
   completedAt: nullableString,
   completedByUserId: nullableString,
@@ -169,6 +186,7 @@ export const familyExportSchema = z.object({
   lists: z.array(listSchema).default([]),
   columns: z.array(columnSchema).default([]),
   tasks: z.array(taskSchema).default([]),
+  comments: z.array(commentSchema).default([]),
   calendarFeeds: z.array(calendarFeedSchema).default([]),
 });
 
@@ -188,6 +206,7 @@ export interface FamilyExport {
     columns: number;
     tasks: number;
     subtasks: number;
+    comments: number;
     calendarFeeds: number;
   };
   members: Array<Record<string, unknown>>;
@@ -196,6 +215,7 @@ export interface FamilyExport {
   lists: Array<Record<string, unknown>>;
   columns: Array<Record<string, unknown>>;
   tasks: Array<Record<string, unknown>>;
+  comments: Array<Record<string, unknown>>;
   calendarFeeds: Array<Record<string, unknown>>;
 }
 
@@ -292,6 +312,14 @@ export async function buildFamilyExport(
     taskShape(r, subtasksByTask.get(Number(r.id)) ?? []),
   );
 
+  // Comments are scoped to the exported (visible) tasks: a comment has no
+  // visibility of its own, so a non-owner export omits feedback on a task it
+  // could not export in the first place.
+  const allComments = await db.execute({ sql: 'SELECT * FROM task_comments ORDER BY id' });
+  const comments = allComments.rows
+    .map((r: any) => commentShape(r))
+    .filter((c: any) => visibleTaskIds.has(Number(c.taskId)));
+
   const members = memberRes.rows.map((r: any) => ({
     id: Number(r.id),
     name: r.name,
@@ -356,6 +384,7 @@ export async function buildFamilyExport(
       columns: columns.length,
       tasks: shapedTasks.length,
       subtasks,
+      comments: comments.length,
       calendarFeeds: calendarFeeds.length,
     },
     members,
@@ -364,6 +393,7 @@ export async function buildFamilyExport(
     lists,
     columns,
     tasks: shapedTasks,
+    comments,
     calendarFeeds,
   };
 }
@@ -376,6 +406,7 @@ export interface RestoreFamilyResult {
   columns: number;
   tasks: number;
   subtasks: number;
+  comments: number;
   calendarFeeds: number;
 }
 
@@ -406,6 +437,7 @@ export async function restoreFamily(
 
   return db.transaction(async (tx) => {
     // ── Wipe the family's workspace content, children before parents ──────
+    await tx.execute({ sql: 'DELETE FROM task_comments' });
     await tx.execute({ sql: 'DELETE FROM subtasks' });
     await tx.execute({ sql: 'DELETE FROM tasks' });
     await tx.execute({ sql: 'DELETE FROM board_columns' });
@@ -424,6 +456,7 @@ export async function restoreFamily(
     const listIds = new Set(payload.lists.map((l) => l.id));
     const columnIds = new Set(payload.columns.map((c) => c.id));
     const templateIds = new Set(payload.templates.map((t) => t.id));
+    const taskIds = new Set(payload.tasks.map((t) => t.id));
 
     // ── Household timezone ────────────────────────────────────────────────
     const restoredTimezone = payload.family?.timezone;
@@ -538,8 +571,8 @@ export async function restoreFamily(
       const listId = idOrNull(col.listId);
       const projectId = idOrNull(col.projectId);
       await tx.execute({
-        sql: `INSERT INTO board_columns (id, list_id, project_id, title, color, wip_limit, position, created_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        sql: `INSERT INTO board_columns (id, list_id, project_id, title, color, wip_limit, role, position, created_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         args: [
           col.id,
           listId !== null && listIds.has(listId) ? listId : null,
@@ -547,6 +580,7 @@ export async function restoreFamily(
           col.title,
           col.color ?? null,
           col.wipLimit ?? null,
+          col.role ?? 'default',
           col.position,
           col.createdAt ?? now,
         ],
@@ -561,8 +595,8 @@ export async function restoreFamily(
       const columnId = idOrNull(t.columnId);
       const completed = t.completed ? 1 : 0;
       await tx.execute({
-        sql: `INSERT INTO tasks (id, list_id, project_id, column_id, title, notes, visibility, owner_user_id, assigned_to_user_id, priority, starred, my_day_date, due_date, recurrence_rule, labels_json, completed, completed_at, completed_by_user_id, position, created_at, updated_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        sql: `INSERT INTO tasks (id, list_id, project_id, column_id, title, notes, visibility, owner_user_id, assigned_to_user_id, priority, starred, my_day_date, due_date, recurrence_rule, labels_json, cost_cents, completed, completed_at, completed_by_user_id, position, created_at, updated_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         args: [
           t.id,
           listId !== null && listIds.has(listId) ? listId : null,
@@ -579,6 +613,7 @@ export async function restoreFamily(
           t.dueDate ?? null,
           t.recurrenceRule ?? null,
           JSON.stringify(t.labels ?? []),
+          costToCents(t.cost ?? null),
           completed,
           completed ? (t.completedAt ?? now) : null,
           completed ? (t.completedByUserId ?? t.ownerUserId ?? fallbackOwner) : null,
@@ -596,6 +631,29 @@ export async function restoreFamily(
         });
         subtaskCount += 1;
       }
+    }
+
+    // ── Task comments ─────────────────────────────────────────────────────
+    // Inserted after tasks so the task_id foreign key resolves; a comment whose
+    // task is not in the payload is skipped rather than failing the restore.
+    let commentCount = 0;
+    for (const c of payload.comments) {
+      if (!taskIds.has(c.taskId)) continue;
+      await tx.execute({
+        sql: `INSERT INTO task_comments (id, task_id, author_user_id, author_name, author_kind, body, transition, created_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        args: [
+          c.id,
+          c.taskId,
+          c.authorUserId ?? fallbackOwner,
+          c.authorName ?? 'Someone',
+          c.authorKind ?? 'user',
+          c.body,
+          c.transition ?? null,
+          c.createdAt ?? now,
+        ],
+      });
+      commentCount += 1;
     }
 
     // ── Calendar feeds ────────────────────────────────────────────────────
@@ -631,6 +689,7 @@ export async function restoreFamily(
       columns: payload.columns.length,
       tasks: payload.tasks.length,
       subtasks: subtaskCount,
+      comments: commentCount,
       calendarFeeds: calendarFeedCount,
     };
   });

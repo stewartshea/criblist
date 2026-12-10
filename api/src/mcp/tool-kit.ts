@@ -43,6 +43,8 @@ export interface RouteColumn {
   title: string;
   color?: string | null;
   wipLimit?: number | null;
+  /** Semantic lane role: `default` | `done` | `rejected`. */
+  role?: 'default' | 'done' | 'rejected';
   position: number;
 }
 
@@ -73,6 +75,17 @@ export interface RouteSubtask {
   position: number;
 }
 
+export interface RouteComment {
+  id: number;
+  taskId: number;
+  authorUserId: string | null;
+  authorName: string | null;
+  authorKind: 'user' | 'agent';
+  body: string;
+  transition: string | null;
+  createdAt: string | null;
+}
+
 export interface RouteTask {
   id: number;
   listId: number | null;
@@ -88,11 +101,17 @@ export interface RouteTask {
   myDayDate: string | null;
   dueDate: string | null;
   labels: string[];
+  /** Optional cost/price in decimal currency (exact integer cents on the server). */
+  cost?: number | null;
   completed: boolean;
   position: number;
   subtasks: RouteSubtask[];
   subtaskCount: number;
   completedSubtaskCount: number;
+  /** Present on the bootstrap snapshot: count of the task's comments. */
+  commentCount?: number;
+  /** Present on the bootstrap snapshot: the most recent comment, or null. */
+  latestComment?: RouteComment | null;
   [key: string]: unknown;
 }
 

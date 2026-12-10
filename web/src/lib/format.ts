@@ -135,3 +135,118 @@ export function distinctLabels(labels: Iterable<string>): string[] {
 	}
 	return [...seen.values()].sort((a, b) => a.localeCompare(b));
 }
+
+/** A parsed `key:value` label facet. */
+export interface LabelFacet {
+	/** The facet key, lowercased (e.g. `for`). */
+	key: string;
+	/** The facet value as written after the colon (e.g. `Mom`). */
+	value: string;
+}
+
+/**
+ * Split a `key:value` label into its facet, or null for a plain label. The key
+ * is trimmed and lowercased; a leading colon (`:foo`) is not a facet.
+ */
+export function parseLabelFacet(label: string): LabelFacet | null {
+	const idx = label.indexOf(':');
+	if (idx <= 0) return null;
+	const key = label.slice(0, idx).trim();
+	const value = label.slice(idx + 1).trim();
+	if (!key) return null;
+	return { key: key.toLowerCase(), value };
+}
+
+/**
+ * Format a task's optional `cost` as currency: `$65` for a whole amount,
+ * `$49.99` otherwise. Empty string when unset, so callers can skip rendering.
+ */
+export function formatCost(cost: number | null | undefined): string {
+	if (cost === null || cost === undefined || Number.isNaN(cost)) return '';
+	const rounded = Math.round(cost * 100) / 100;
+	return `$${Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(2)}`;
+}
+
+/**
+ * The safe `http(s)://` URLs embedded in a block of text, deduped in order.
+ * Only `http:` and `https:` are accepted (never `javascript:`, `data:`, …), and
+ * the caller renders them as text — never `{@html}` — so this is XSS-safe.
+ */
+export function extractSafeUrls(text: string | null | undefined): string[] {
+	if (!text) return [];
+	const matches = text.match(/https?:\/\/[^\s<>"')\]]+/gi) ?? [];
+	const seen = new Set<string>();
+	const out: string[] = [];
+	for (const raw of matches) {
+		const trimmed = raw.replace(/[.,;:!?]+$/, '');
+		try {
+			const url = new URL(trimmed);
+			if (url.protocol !== 'http:' && url.protocol !== 'https:') continue;
+			if (seen.has(url.href)) continue;
+			seen.add(url.href);
+			out.push(url.href);
+		} catch {
+			/* not a URL — skip */
+		}
+	}
+	return out;
+}
+
+const RECIPIENT_FACETS = new Set(['for', 'to', 'recipient', 'gift', 'person', 'who']);
+const STORE_FACETS = new Set(['store', 'shop', 'vendor', 'retailer', 'from']);
+
+/** The display rank of a label for a compact card: recipient, store, other facet, plain. */
+function cardLabelRank(label: string): number {
+	const facet = parseLabelFacet(label);
+	if (!facet) return 3;
+	if (RECIPIENT_FACETS.has(facet.key)) return 0;
+	if (STORE_FACETS.has(facet.key)) return 1;
+	return 2;
+}
+
+/**
+ * Order labels for a compact card badge row: recipient facets (`for:`), then
+ * store, then other facets, then plain labels — each group A–Z.
+ */
+export function prioritizeCardLabels(labels: Iterable<string>): string[] {
+	return distinctLabels(labels).sort((a, b) => {
+		const ra = cardLabelRank(a);
+		const rb = cardLabelRank(b);
+		if (ra !== rb) return ra - rb;
+		return a.localeCompare(b);
+	});
+}
+
+/** Titles that imply a completion lane when no explicit role is set. */
+export const COMPLETION_COLUMN_TITLES = ['done', 'completed', 'complete', 'purchased'] as const;
+/** Titles that imply a rejected/archived lane when no explicit role is set. */
+export const REJECTED_COLUMN_TITLES = ['rejected', 'declined'] as const;
+
+/** True when a column completes a card: role `done`, or a matching title. */
+export function isCompletionColumn(column: {
+	role?: string | null;
+	title?: string | null;
+}): boolean {
+	if (column.role === 'done') return true;
+	if (column.role === 'rejected') return false;
+	const title = (column.title ?? '').trim().toLowerCase();
+	return (COMPLETION_COLUMN_TITLES as readonly string[]).includes(title);
+}
+
+/** True when a column is a rejected/archived lane: role `rejected`, or a title. */
+export function isRejectedColumn(column: {
+	role?: string | null;
+	title?: string | null;
+}): boolean {
+	if (column.role === 'rejected') return true;
+	if (column.role === 'done') return false;
+	const title = (column.title ?? '').trim().toLowerCase();
+	return (REJECTED_COLUMN_TITLES as readonly string[]).includes(title);
+}
+
+/** A short, readable badge text for a label (drops the `key:` prefix for facets). */
+export function labelBadgeText(label: string): string {
+	const facet = parseLabelFacet(label);
+	if (!facet) return label;
+	return facet.value || label;
+}

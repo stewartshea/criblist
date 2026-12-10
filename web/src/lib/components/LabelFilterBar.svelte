@@ -1,11 +1,13 @@
 <script lang="ts">
-	// A compact multi-select label filter chip row. Unlike a *single-value*
-	// selector (which AGENTS.md bans as a wrapped pill row), multi-select
-	// tag/filter chips are the sanctioned pattern and may wrap. Every chip is a
-	// `h-9` tap target. Filtering is client-side and non-destructive.
+	// A compact, type-ahead label filter — NOT a wrapped pill wall. A single
+	// combobox input opens a facet-grouped popover of suggestions; only the
+	// active filters render as compact removable chips beside it, plus a one-tap
+	// Clear. Filtering is client-side and non-destructive (see `$lib/sort`).
+	import { X } from 'lucide-svelte';
 	import { labelColorClass } from '$lib/format';
 	import { labelFilterModel, UNLABELED } from '$lib/sort';
-	import type { Task } from '$lib/types';
+	import type { LabelOption, Task } from '$lib/types';
+	import LabelCombobox from './LabelCombobox.svelte';
 
 	export let tasks: Task[] = [];
 	export let activeLabels: string[] = [];
@@ -13,56 +15,69 @@
 	export let onClear: () => void = () => {};
 
 	$: model = labelFilterModel(tasks);
-	$: show = model.hasLabeled;
-	$: active = new Set(activeLabels);
+	$: show = model.hasLabeled || model.hasUnlabeled;
 
-	const chip =
-		'inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition-colors';
-	function chipClass(selected: boolean): string {
-		return `${chip} ${
-			selected
-				? 'border-accent bg-accent-soft text-ink'
-				: 'border-line-soft bg-surface text-ink-soft hover:text-ink'
-		}`;
+	$: options = [
+		...model.options.map((o) => ({ label: o.label, value: o.key, count: o.count })),
+		...(model.hasUnlabeled
+			? [{ label: 'Unlabeled', value: UNLABELED, count: model.unlabeledCount, dot: 'bg-line' }]
+			: [])
+	] as LabelOption[];
+
+	function chipLabel(key: string): string {
+		if (key === UNLABELED) return 'Unlabeled';
+		return model.options.find((o) => o.key === key)?.label ?? key;
+	}
+	function chipDot(key: string): string {
+		return key === UNLABELED ? 'bg-line' : labelColorClass(chipLabel(key));
+	}
+	$: selectedDisplay = activeLabels.map(chipLabel);
+
+	function removeLast() {
+		const last = activeLabels[activeLabels.length - 1];
+		if (last !== undefined) onToggle(last);
 	}
 </script>
 
 {#if show}
-	<div class="flex flex-wrap items-center gap-1.5">
-		{#each model.options as opt (opt.key)}
-			<button
-				type="button"
-				class={chipClass(active.has(opt.key))}
-				aria-pressed={active.has(opt.key)}
-				on:click={() => onToggle(opt.key)}
-			>
-				<span class="h-1.5 w-1.5 rounded-full {labelColorClass(opt.label)}" aria-hidden="true"></span>
-				{opt.label}
-				<span class="text-[11px] font-bold opacity-70">{opt.count}</span>
-			</button>
-		{/each}
-
-		{#if model.hasLabeled && model.hasUnlabeled}
-			<button
-				type="button"
-				class={chipClass(active.has(UNLABELED))}
-				aria-pressed={active.has(UNLABELED)}
-				on:click={() => onToggle(UNLABELED)}
-			>
-				<span class="h-1.5 w-1.5 rounded-full bg-line" aria-hidden="true"></span>
-				Unlabeled
-				<span class="text-[11px] font-bold opacity-70">{model.unlabeledCount}</span>
-			</button>
-		{/if}
+	<div class="space-y-2">
+		<LabelCombobox
+			{options}
+			selected={selectedDisplay}
+			onSelect={(value) => onToggle(value)}
+			placeholder="Filter by label…"
+			ariaLabel="Filter by label"
+			icon="filter"
+			inputId="label-filter"
+			onBackspaceRemove={removeLast}
+		/>
 
 		{#if activeLabels.length > 0}
-			<button
-				type="button"
-				class="inline-flex h-9 shrink-0 items-center rounded-full px-3 text-xs font-semibold text-ink-soft hover:text-ink"
-				on:click={onClear}
-			>
-				Clear
-			</button>
+			<div class="flex flex-wrap items-center gap-1.5">
+				{#each activeLabels as key (key)}
+					<span
+						class="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-accent bg-accent-soft pl-3 pr-1.5 text-xs font-semibold text-ink"
+					>
+						<span class="h-1.5 w-1.5 rounded-full {chipDot(key)}" aria-hidden="true"></span>
+						{chipLabel(key)}
+						<button
+							type="button"
+							class="flex h-7 w-7 items-center justify-center rounded-full hover:bg-surface"
+							aria-label="Remove {chipLabel(key)} filter"
+							on:click={() => onToggle(key)}
+						>
+							<X size={13} strokeWidth={2.6} />
+						</button>
+					</span>
+				{/each}
+				<button
+					type="button"
+					class="inline-flex h-9 shrink-0 items-center rounded-full px-3 text-xs font-semibold text-ink-soft hover:text-ink"
+					on:click={onClear}
+				>
+					Clear
+				</button>
+			</div>
 		{/if}
 	</div>
 {/if}

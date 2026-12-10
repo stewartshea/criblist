@@ -24,6 +24,7 @@ import {
 } from '$lib/api';
 import type {
 	Column,
+	ColumnRole,
 	Container,
 	Family,
 	InstantiateTemplateResponse,
@@ -31,6 +32,7 @@ import type {
 	SmartView,
 	Subtask,
 	Task,
+	TaskComment,
 	User
 } from '$lib/types';
 import {
@@ -39,7 +41,7 @@ import {
 	localId,
 	todayIso
 } from '$lib/types';
-import { distinctLabels } from '$lib/format';
+import { distinctLabels, isCompletionColumn, isRejectedColumn } from '$lib/format';
 import { fail, notify } from './feedback';
 import { uiActions } from './ui';
 import { resetCalendar } from './calendar';
@@ -53,6 +55,8 @@ export interface AppState {
 	members: Member[];
 	containers: Container[];
 	tasks: Task[];
+	/** Loaded feedback threads, keyed by task id (fetched on demand). */
+	comments: Record<number, TaskComment[]>;
 }
 
 const initialState: AppState = {
@@ -63,7 +67,8 @@ const initialState: AppState = {
 	family: null,
 	members: [],
 	containers: [],
-	tasks: []
+	tasks: [],
+	comments: {}
 };
 
 export const appStore = writable<AppState>(initialState);
@@ -93,6 +98,11 @@ function byPosition(a: { position: number }, b: { position: number }): number {
 	return a.position - b.position;
 }
 
+/** Chronological order for a feedback thread, tie-broken by id. */
+function byCommentTime(a: TaskComment, b: TaskComment): number {
+	return (a.createdAt ?? '').localeCompare(b.createdAt ?? '') || a.id - b.id;
+}
+
 function taskPatch(id: number, patch: Partial<Task>): void {
 	appStore.update((s) => ({
 		...s,
@@ -104,7 +114,31 @@ function replaceTask(id: number, saved: Task): void {
 	appStore.update((s) => ({
 		...s,
 		tasks: s.tasks.map((t) =>
-			t.id === id ? { ...saved, subtasks: saved.subtasks ?? t.subtasks ?? [] } : t
+			t.id === id
+				? {
+						...saved,
+						subtasks: saved.subtasks ?? t.subtasks ?? [],
+						commentCount: saved.commentCount ?? t.commentCount ?? 0,
+						latestComment: saved.latestComment ?? t.latestComment ?? null
+					}
+				: t
+		)
+	}));
+}
+
+/** Recompute a task's comment meta from its loaded thread. */
+function setTaskCommentsMeta(taskId: number, comments: TaskComment[]): void {
+	appStore.update((s) => ({
+		...s,
+		comments: { ...s.comments, [taskId]: comments },
+		tasks: s.tasks.map((t) =>
+			t.id === taskId
+				? {
+						...t,
+						commentCount: comments.length,
+						latestComment: comments.length > 0 ? comments[comments.length - 1] : null
+					}
+				: t
 		)
 	}));
 }
@@ -193,11 +227,19 @@ export function columnsFor(container: Container | null): Column[] {
 	}));
 }
 
-/** The "Done" lane: the column titled Done, else the last one. */
+/**
+ * The completion lane a card should land in when checked off: an explicit
+ * `done` role, a Done/Completed/Purchased title, else the last column — but
+ * never a rejected lane, so a board ending in `Rejected` does not falsely
+ * complete cards. Returns null when no safe completion lane exists.
+ */
 export function doneColumn(columns: Column[]): Column | null {
 	if (columns.length === 0) return null;
-	const named = columns.find((c) => c.title.trim().toLowerCase() === 'done');
-	return named ?? columns[columns.length - 1];
+	const completion = columns.find(isCompletionColumn);
+	if (completion) return completion;
+	const last = columns[columns.length - 1];
+	if (!last || isRejectedColumn(last)) return null;
+	return last;
 }
 
 export function tasksForContainer(state: AppState, container: Container): Task[] {
@@ -317,7 +359,10 @@ export async function loadApp(): Promise<void> {
 			family: data.family ?? null,
 			members: data.members ?? [],
 			containers,
-			tasks
+			tasks,
+			// Keep any feedback threads already loaded so an open sheet's thread
+			// survives a background resync.
+			comments: get(appStore).comments
 		});
 	} catch (err) {
 		appStore.update((s) => ({
@@ -357,6 +402,7 @@ function applyLocal(task: Task, patch: TaskUpdate, state: AppState): Task {
 	if (patch.dueDate !== undefined) next.dueDate = patch.dueDate ?? null;
 	if (patch.recurrenceRule !== undefined) next.recurrenceRule = patch.recurrenceRule ?? null;
 	if (patch.labels !== undefined) next.labels = patch.labels;
+	if (patch.cost !== undefined) next.cost = patch.cost ?? null;
 	if (patch.position !== undefined) next.position = patch.position;
 	if (patch.listId !== undefined) next.listId = patch.listId ?? null;
 	if (patch.projectId !== undefined) next.projectId = patch.projectId ?? null;
@@ -395,6 +441,7 @@ export const taskActions = {
 			dueDate: input.dueDate ?? null,
 			recurrenceRule: input.recurrenceRule ?? null,
 			labels: input.labels ?? [],
+			cost: input.cost ?? null,
 			completed: false,
 			completedAt: null,
 			completedByUserId: null,
@@ -519,13 +566,33 @@ export const taskActions = {
 		const task = state.tasks.find((t) => t.id === id);
 		if (!task) return;
 		const columns = columnsFor(containerOf(state, task));
-		const done = doneColumn(columns);
+		const target = columns.find((c) => c.id === columnId) ?? null;
 		const patch: TaskUpdate = { columnId, position };
-		if (done) {
-			if (done.id === columnId) patch.completed = true;
-			else if (task.completed) patch.completed = false;
+		if (target && isRejectedColumn(target)) {
+			// A rejected lane never completes a card.
+			patch.completed = false;
+		} else if (target && isCompletionColumn(target)) {
+			patch.completed = true;
+		} else if (task.completed) {
+			// Moving out of a completion lane reopens the card.
+			patch.completed = false;
 		}
 		await taskActions.update(id, patch);
+	},
+
+	/** Move a card and optionally attach a feedback note in one step. */
+	async triage(id: number, columnId: number, position: number, note?: string | null): Promise<void> {
+		const state = get(appStore);
+		const task = state.tasks.find((t) => t.id === id);
+		if (task) {
+			const columns = columnsFor(containerOf(state, task));
+			const from = columns.find((c) => c.id === task.columnId)?.title ?? 'Unknown';
+			const to = columns.find((c) => c.id === columnId)?.title ?? 'Unknown';
+			await taskActions.move(id, columnId, position);
+			if (note && note.trim()) {
+				await commentActions.add(id, note, { transition: `${from} → ${to}` });
+			}
+		}
 	}
 };
 
@@ -596,6 +663,84 @@ export const subtaskActions = {
 		} catch (err) {
 			if (hasResponse(err)) fail(errorMessage(err, 'Could not delete the step.'));
 			else enqueue({ op: 'subtask.delete', id: subtaskId });
+		}
+	}
+};
+
+// ---------------------------------------------------------------------------
+// Comment mutations — the task feedback thread (loaded on demand)
+// ---------------------------------------------------------------------------
+
+export const commentActions = {
+	/** Fetch and cache a task's full thread (skips a not-yet-saved task). */
+	async load(taskId: number): Promise<void> {
+		if (taskId < 0 || isOffline()) return;
+		try {
+			const comments = (await tasksAPI.comments(taskId)).slice().sort(byCommentTime);
+			setTaskCommentsMeta(taskId, comments);
+		} catch {
+			/* leave any existing thread in place */
+		}
+	},
+
+	async add(
+		taskId: number,
+		body: string,
+		opts: { transition?: string | null; authorKind?: 'user' | 'agent' } = {}
+	): Promise<void> {
+		const clean = body.trim();
+		if (!clean) return;
+		const state = get(appStore);
+		const existing = state.comments[taskId] ?? [];
+		const tempId = localId();
+		const optimistic: TaskComment = {
+			id: tempId,
+			taskId,
+			authorUserId: state.user?.id ?? null,
+			authorName: state.user
+				? `${state.user.firstName} ${state.user.lastName}`.trim()
+				: null,
+			authorKind: opts.authorKind ?? 'user',
+			body: clean,
+			transition: opts.transition ?? null,
+			createdAt: new Date().toISOString(),
+			_pending: true
+		};
+		setTaskCommentsMeta(taskId, [...existing, optimistic]);
+
+		if (isOffline()) {
+			setTaskCommentsMeta(taskId, existing);
+			fail('Connect to the internet to add a note.');
+			return;
+		}
+		try {
+			const saved = await tasksAPI.addComment(taskId, {
+				body: clean,
+				transition: opts.transition ?? null,
+				authorKind: opts.authorKind ?? 'user'
+			});
+			const current = get(appStore).comments[taskId] ?? [];
+			setTaskCommentsMeta(taskId, current.map((c) => (c.id === tempId ? saved : c)));
+		} catch (err) {
+			setTaskCommentsMeta(taskId, existing);
+			fail(errorMessage(err, 'Could not add the note.'));
+		}
+	},
+
+	async remove(taskId: number, commentId: number): Promise<void> {
+		const existing = get(appStore).comments[taskId] ?? [];
+		setTaskCommentsMeta(taskId, existing.filter((c) => c.id !== commentId));
+		if (commentId < 0) return;
+		if (isOffline()) {
+			setTaskCommentsMeta(taskId, existing);
+			fail('Connect to the internet to delete a note.');
+			return;
+		}
+		try {
+			await tasksAPI.removeComment(commentId);
+		} catch (err) {
+			setTaskCommentsMeta(taskId, existing);
+			fail(errorMessage(err, 'Could not delete the note.'));
 		}
 	}
 };
@@ -692,7 +837,7 @@ export const containerActions = {
 		}
 	},
 
-	async addColumn(container: Container, title: string): Promise<void> {
+	async addColumn(container: Container, title: string, role: ColumnRole = 'default'): Promise<void> {
 		const clean = title.trim();
 		if (!clean) return;
 		const columns = columnsFor(container);
@@ -701,6 +846,7 @@ export const containerActions = {
 				listId: container.kind === 'list' ? container.id : null,
 				projectId: container.kind === 'project' ? container.id : null,
 				title: clean,
+				role,
 				position: columns.length
 			});
 			appStore.update((s) => ({
@@ -711,6 +857,23 @@ export const containerActions = {
 			}));
 		} catch (err) {
 			fail(errorMessage(err, 'Could not add the column.'));
+		}
+	},
+
+	/** Set a column's semantic role, optimistically then persisted. */
+	async setColumnRole(columnId: number, role: ColumnRole): Promise<void> {
+		appStore.update((s) => ({
+			...s,
+			containers: s.containers.map((c) => ({
+				...c,
+				columns: c.columns.map((col) => (col.id === columnId ? { ...col, role } : col))
+			}))
+		}));
+		if (columnId < 0) return;
+		try {
+			await columnsAPI.update(columnId, { role });
+		} catch (err) {
+			fail(errorMessage(err, 'Could not update the column.'));
 		}
 	},
 

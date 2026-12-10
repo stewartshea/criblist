@@ -19,10 +19,14 @@ import {
   DEFAULT_LIST_COLUMNS,
   DEFAULT_PROJECT_COLUMNS,
   columnShape,
+  commentShape,
+  costToCents,
   createList,
   createProject,
   createSubtask,
   createTask,
+  isCompletionColumn,
+  isRejectedColumn,
   isoNow,
   listShape,
   projectShape,
@@ -66,11 +70,13 @@ const ACTIVITY_ENTITY_TYPES = new Set<ActivityEntityType>([
   'calendar',
 ]);
 const SORT_MODE = z.enum(['manual', 'label', 'due', 'priority', 'alpha']);
+const COLUMN_ROLE = z.enum(['default', 'done', 'rejected']);
 
 const columnInputSchema = z.object({
   title: z.string().min(1),
   color: z.string().nullish(),
   wipLimit: z.number().int().nullish(),
+  role: COLUMN_ROLE.optional(),
   position: z.number().int().optional(),
 });
 
@@ -121,19 +127,24 @@ async function fullTask(db: SqliteFacade, id: number): Promise<any | null> {
 
 /** Resolve the column a task should move to when it is marked Done. */
 async function doneColumnId(db: SqliteFacade, task: any): Promise<number | null> {
-  if (task.project_id) {
+  const columnsFor = async (where: string, id: number) => {
     const res = await db.execute({
-      sql: "SELECT id FROM board_columns WHERE project_id = ? AND lower(title) = 'done' ORDER BY position LIMIT 1",
-      args: [Number(task.project_id)],
+      sql: `SELECT id, title, role FROM board_columns WHERE ${where} = ? ORDER BY position, id`,
+      args: [id],
     });
-    if (res.rows[0]) return Number(res.rows[0].id);
+    return res.rows.map((r: any) => ({
+      id: Number(r.id),
+      title: String(r.title),
+      role: r.role,
+    }));
+  };
+  if (task.project_id) {
+    const done = (await columnsFor('project_id', Number(task.project_id))).find(isCompletionColumn);
+    if (done) return done.id;
   }
   if (task.list_id) {
-    const res = await db.execute({
-      sql: "SELECT id FROM board_columns WHERE list_id = ? AND lower(title) = 'done' ORDER BY position LIMIT 1",
-      args: [Number(task.list_id)],
-    });
-    if (res.rows[0]) return Number(res.rows[0].id);
+    const done = (await columnsFor('list_id', Number(task.list_id))).find(isCompletionColumn);
+    if (done) return done.id;
   }
   return null;
 }
@@ -281,7 +292,27 @@ workspaceRoutes.get('/bootstrap', async (c) => {
     subtasksByTask.set(taskId, arr);
   }
 
-  const tasks = taskRes.rows.map((r: any) => taskShape(r, subtasksByTask.get(Number(r.id)) ?? []));
+  // Comments grouped per task, attached only to visible tasks. A comment has no
+  // visibility of its own, so filtering by the visible task set is the whole
+  // privacy boundary — a private task's comments never leak.
+  const allComments = await db.execute({ sql: 'SELECT * FROM task_comments ORDER BY created_at, id', args: [] });
+  const commentsByTask = new Map<number, any[]>();
+  for (const row of allComments.rows) {
+    const taskId = Number((row as any).task_id);
+    if (!visibleTaskIds.has(taskId)) continue;
+    const arr = commentsByTask.get(taskId) ?? [];
+    arr.push(commentShape(row));
+    commentsByTask.set(taskId, arr);
+  }
+
+  const tasks = taskRes.rows.map((r: any) => {
+    const comments = commentsByTask.get(Number(r.id)) ?? [];
+    return {
+      ...taskShape(r, subtasksByTask.get(Number(r.id)) ?? []),
+      commentCount: comments.length,
+      latestComment: comments.length > 0 ? comments[comments.length - 1] : null,
+    };
+  });
 
   const projects = projectRes.rows.map((r: any) => ({
     ...projectShape(r),
@@ -746,6 +777,7 @@ workspaceRoutes.post(
       title: z.string().min(1),
       color: z.string().nullish(),
       wipLimit: z.number().int().nullish(),
+      role: COLUMN_ROLE.optional(),
       position: z.number().int().optional(),
     }),
   ),
@@ -759,9 +791,18 @@ workspaceRoutes.post(
     if (!(await parentVisible(db, userId, listId, projectId))) return c.json({ error: 'Parent not found' }, 404);
 
     const res = await db.execute({
-      sql: `INSERT INTO board_columns (list_id, project_id, title, color, wip_limit, position, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      args: [listId, projectId, body.title, body.color ?? null, body.wipLimit ?? null, body.position ?? 0, isoNow()],
+      sql: `INSERT INTO board_columns (list_id, project_id, title, color, wip_limit, role, position, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      args: [
+        listId,
+        projectId,
+        body.title,
+        body.color ?? null,
+        body.wipLimit ?? null,
+        body.role ?? 'default',
+        body.position ?? 0,
+        isoNow(),
+      ],
     });
     const fresh = await db.execute({ sql: 'SELECT * FROM board_columns WHERE id = ?', args: [res.lastInsertRowid] });
     return c.json({ column: columnShape(fresh.rows[0]) }, 201);
@@ -776,6 +817,7 @@ workspaceRoutes.patch(
       title: z.string().min(1).optional(),
       color: z.string().nullish(),
       wipLimit: z.number().int().nullish(),
+      role: COLUMN_ROLE.optional(),
       position: z.number().int().optional(),
     }),
   ),
@@ -800,6 +842,7 @@ workspaceRoutes.patch(
     if (body.title !== undefined) set('title', body.title);
     if (body.color !== undefined) set('color', body.color ?? null);
     if (body.wipLimit !== undefined) set('wip_limit', body.wipLimit ?? null);
+    if (body.role !== undefined) set('role', body.role);
     if (body.position !== undefined) set('position', body.position);
     args.push(id);
     if (sets.length > 0) {
@@ -872,6 +915,7 @@ workspaceRoutes.post(
       dueDate: z.string().nullish(),
       recurrenceRule: z.string().nullish(),
       labels: z.array(z.string()).optional(),
+      cost: z.number().min(0).max(1_000_000).nullish(),
       position: z.number().int().optional(),
     }),
   ),
@@ -900,6 +944,7 @@ workspaceRoutes.post(
       dueDate: body.dueDate ?? null,
       recurrenceRule: body.recurrenceRule ?? null,
       labels: body.labels ?? [],
+      cost: body.cost ?? null,
       position: body.position ?? 0,
     });
     await recordActivity(db, {
@@ -931,6 +976,7 @@ workspaceRoutes.patch(
       dueDate: z.string().nullish(),
       recurrenceRule: z.string().nullish(),
       labels: z.array(z.string()).optional(),
+      cost: z.number().min(0).max(1_000_000).nullish(),
       completed: z.boolean().optional(),
       position: z.number().int().optional(),
       listId: z.number().int().nullish(),
@@ -964,6 +1010,7 @@ workspaceRoutes.patch(
     if (body.dueDate !== undefined) set('due_date', body.dueDate ?? null);
     if (body.recurrenceRule !== undefined) set('recurrence_rule', body.recurrenceRule ?? null);
     if (body.labels !== undefined) set('labels_json', JSON.stringify(body.labels));
+    if (body.cost !== undefined) set('cost_cents', costToCents(body.cost ?? null));
     if (body.position !== undefined) set('position', body.position);
 
     if (body.listId !== undefined) {
@@ -985,22 +1032,31 @@ workspaceRoutes.patch(
       set('project_id', projectId);
     }
 
-    // Column moves sync with the Done column.
+    // Column moves sync with the Done column, honoring semantic roles: a
+    // `done` lane (or Done/Completed/Purchased) completes the card, while a
+    // `rejected` lane (or Rejected/Declined) never marks it complete.
     let completedChange: boolean | undefined = body.completed;
     if (body.columnId !== undefined) {
       const columnId = body.columnId ?? null;
       if (columnId !== null) {
-        const res = await db.execute({ sql: 'SELECT title FROM board_columns WHERE id = ? LIMIT 1', args: [columnId] });
+        const res = await db.execute({ sql: 'SELECT title, role FROM board_columns WHERE id = ? LIMIT 1', args: [columnId] });
         const column = res.rows[0] as any;
         if (!column) return c.json({ error: 'Column not found' }, 404);
-        const isDone = String(column.title).trim().toLowerCase() === 'done';
-        if (isDone) completedChange = true;
-        else if (completedChange === undefined && Number(task.completed) === 1 && completedChange !== false) {
-          // Moving out of Done clears completion unless explicitly overridden.
+        const target = { title: String(column.title), role: column.role };
+        if (isCompletionColumn(target)) {
+          completedChange = true;
+        } else if (isRejectedColumn(target)) {
+          // Rejected is never complete, whatever the caller asked for.
+          completedChange = false;
+        } else if (completedChange === undefined && Number(task.completed) === 1 && completedChange !== false) {
+          // Moving out of a completion lane clears completion unless overridden.
           const prev = task.column_id === null || task.column_id === undefined ? null : Number(task.column_id);
           if (prev !== null) {
-            const prevRes = await db.execute({ sql: 'SELECT title FROM board_columns WHERE id = ? LIMIT 1', args: [prev] });
-            if (String((prevRes.rows[0] as any)?.title ?? '').trim().toLowerCase() === 'done') completedChange = false;
+            const prevRes = await db.execute({ sql: 'SELECT title, role FROM board_columns WHERE id = ? LIMIT 1', args: [prev] });
+            const prevCol = prevRes.rows[0] as any;
+            if (prevCol && isCompletionColumn({ title: String(prevCol.title), role: prevCol.role })) {
+              completedChange = false;
+            }
           }
         }
       }
@@ -1221,6 +1277,104 @@ workspaceRoutes.delete('/subtasks/:subtaskId{[0-9]+}', async (c) => {
     metadata: { title: subtask.title, taskId: Number(subtask.task_id), taskTitle: task.title },
   });
   return c.json({ message: 'Subtask deleted' });
+});
+
+// ---------------------------------------------------------------------------
+// Task comments — the append-only decision-feedback thread
+// ---------------------------------------------------------------------------
+/**
+ * A comment belongs to a task and inherits the task's visibility: every route
+ * loads the task first and applies the same `(family OR mine)` predicate, so a
+ * private task's feedback is never readable by (or writable from) anyone else.
+ */
+async function loadVisibleTask(db: SqliteFacade, taskId: number, userId: string): Promise<any | null> {
+  const task = await loadTask(db, taskId);
+  if (!task) return null;
+  if (!visible(task.visibility, task.owner_user_id, userId)) return null;
+  return task;
+}
+
+workspaceRoutes.get('/tasks/:id{[0-9]+}/comments', async (c) => {
+  const db = c.get('db');
+  const userId = c.get('userId');
+  const taskId = Number(c.req.param('id'));
+  const task = await loadVisibleTask(db, taskId, userId);
+  if (!task) return c.json({ error: 'Task not found' }, 404);
+  const res = await db.execute({
+    sql: 'SELECT * FROM task_comments WHERE task_id = ? ORDER BY created_at, id',
+    args: [taskId],
+  });
+  return c.json({ comments: res.rows.map((r) => commentShape(r)) });
+});
+
+workspaceRoutes.post(
+  '/tasks/:id{[0-9]+}/comments',
+  zValidator(
+    'json',
+    z.object({
+      body: z.string().min(1).max(4000),
+      transition: z.string().max(200).nullish(),
+      authorKind: z.enum(['user', 'agent']).optional(),
+    }),
+  ),
+  async (c) => {
+    const db = c.get('db');
+    const userId = c.get('userId');
+    const taskId = Number(c.req.param('id'));
+    const task = await loadVisibleTask(db, taskId, userId);
+    if (!task) return c.json({ error: 'Task not found' }, 404);
+
+    const input = c.req.valid('json');
+    const authorName = await userDisplayName(db, userId);
+    const res = await db.execute({
+      sql: `INSERT INTO task_comments (task_id, author_user_id, author_name, author_kind, body, transition, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      args: [
+        taskId,
+        userId,
+        authorName,
+        input.authorKind ?? 'user',
+        input.body,
+        input.transition ?? null,
+        isoNow(),
+      ],
+    });
+    await recordActivity(db, {
+      actorUserId: userId,
+      action: 'task.commented',
+      entityType: 'task',
+      entityId: taskId,
+      summary: `left a note on “${task.title}”`,
+      visibility: task.visibility === 'private' ? 'private' : 'family',
+      ownerUserId: String(task.owner_user_id),
+      metadata: { title: task.title, transition: input.transition ?? null },
+    });
+    const fresh = await db.execute({ sql: 'SELECT * FROM task_comments WHERE id = ?', args: [res.lastInsertRowid] });
+    return c.json({ comment: commentShape(fresh.rows[0]) }, 201);
+  },
+);
+
+workspaceRoutes.delete('/comments/:commentId{[0-9]+}', async (c) => {
+  const db = c.get('db');
+  const userId = c.get('userId');
+  const commentId = Number(c.req.param('commentId'));
+  const res = await db.execute({ sql: 'SELECT * FROM task_comments WHERE id = ? LIMIT 1', args: [commentId] });
+  const comment = res.rows[0] as any;
+  if (!comment) return c.json({ error: 'Comment not found' }, 404);
+  const task = await loadVisibleTask(db, Number(comment.task_id), userId);
+  if (!task) return c.json({ error: 'Comment not found' }, 404);
+  await db.execute({ sql: 'DELETE FROM task_comments WHERE id = ?', args: [commentId] });
+  await recordActivity(db, {
+    actorUserId: userId,
+    action: 'task.comment_deleted',
+    entityType: 'task',
+    entityId: Number(comment.task_id),
+    summary: `removed a note on “${task.title}”`,
+    visibility: task.visibility === 'private' ? 'private' : 'family',
+    ownerUserId: String(task.owner_user_id),
+    metadata: { title: task.title },
+  });
+  return c.json({ message: 'Comment deleted' });
 });
 
 export { workspaceRoutes };

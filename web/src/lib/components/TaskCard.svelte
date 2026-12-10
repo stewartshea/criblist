@@ -1,11 +1,20 @@
 <script lang="ts">
 	// A Trello-style board card. Click opens the sheet; the drag handlers come
-	// from the board. Labels render as semantic strip bars; a checklist bar
-	// fills green once every step is done.
-	import { Star, CalendarDays, Check, Lock, Users, MoveRight, AlignLeft } from 'lucide-svelte';
+	// from the board. The metadata row is compact and readable — an optional cost
+	// badge, up to three label badges (with a +N overflow), a 2-line notes
+	// preview, a link indicator, and any feedback count — never a pill wall.
+	import { Star, CalendarDays, Check, Lock, Users, MoveRight, Link2, MessageSquare } from 'lucide-svelte';
 	import { taskActions } from '$lib/stores/app';
 	import { uiActions } from '$lib/stores/ui';
-	import { dueTone, formatDue, labelColorClass, PRIORITY_STRIP } from '$lib/format';
+	import {
+		dueTone,
+		extractSafeUrls,
+		formatCost,
+		formatDue,
+		labelColorClass,
+		labelBadgeText,
+		prioritizeCardLabels
+	} from '$lib/format';
 	import type { Member, Task } from '$lib/types';
 	import Avatar from './Avatar.svelte';
 
@@ -22,12 +31,13 @@
 	$: allDone = subTotal > 0 && subDone === subTotal;
 	$: assignee = members.find((m) => m.userId && m.userId === task.assignedToUserId) ?? null;
 	$: tone = dueTone(task.dueDate);
-	$: strips =
-		task.labels.length > 0
-			? task.labels.map((label) => labelColorClass(label))
-			: task.priority !== 'normal'
-				? [PRIORITY_STRIP[task.priority]]
-				: [];
+	$: orderedLabels = prioritizeCardLabels(task.labels ?? []);
+	$: shownLabels = orderedLabels.slice(0, 3);
+	$: overflowLabels = orderedLabels.slice(3);
+	$: costText = formatCost(task.cost);
+	$: hasLink = extractSafeUrls(task.notes).length > 0;
+	$: latestComment = task.latestComment ?? null;
+	$: commentCount = task.commentCount ?? 0;
 
 	function open() {
 		uiActions.openSheet(task.id);
@@ -55,14 +65,6 @@
 	on:dragstart={onDragStart}
 	on:dragend={onDragEnd}
 >
-	{#if strips.length > 0}
-		<div class="mb-2 flex items-center gap-1">
-			{#each strips as cls, i (i)}
-				<span class="h-1.5 w-8 rounded-full {cls}"></span>
-			{/each}
-		</div>
-	{/if}
-
 	<div class="flex items-start gap-2">
 		<h4
 			class="min-w-0 flex-1 text-[15px] font-semibold leading-snug text-ink break-words {task.completed
@@ -83,6 +85,43 @@
 			<Star size={17} strokeWidth={2.2} fill={task.starred ? 'currentColor' : 'none'} />
 		</button>
 	</div>
+
+	{#if costText || shownLabels.length > 0}
+		<div class="mt-2 flex flex-wrap items-center gap-1">
+			{#if costText}
+				<span
+					class="inline-flex h-6 items-center rounded-full bg-surface2 px-2 text-[11px] font-bold text-ink tabular-nums"
+					title="Cost"
+				>
+					{costText}
+				</span>
+			{/if}
+			{#each shownLabels as label (label)}
+				<span
+					class="inline-flex h-6 max-w-full items-center gap-1 rounded-full bg-surface2 px-2 text-[11px] font-semibold text-ink-soft"
+				>
+					<span class="h-1.5 w-1.5 shrink-0 rounded-full {labelColorClass(label)}" aria-hidden="true"></span>
+					<span class="truncate">{labelBadgeText(label)}</span>
+				</span>
+			{/each}
+			{#if overflowLabels.length > 0}
+				<span
+					class="inline-flex h-6 items-center rounded-full bg-surface2 px-2 text-[11px] font-bold text-ink-soft"
+					title={overflowLabels.join(', ')}
+				>
+					+{overflowLabels.length}
+				</span>
+			{/if}
+		</div>
+	{/if}
+
+	{#if task.notes}
+		<p class="mt-2 line-clamp-2 text-xs text-ink-soft">{task.notes}</p>
+	{/if}
+
+	{#if latestComment}
+		<p class="mt-1 line-clamp-1 text-xs text-ink-soft">{latestComment.body}</p>
+	{/if}
 
 	{#if subTotal > 0}
 		<div class="mt-2.5 flex items-center gap-2">
@@ -116,9 +155,15 @@
 			</span>
 		{/if}
 
-		{#if task.notes}
-			<span class="inline-flex h-6 w-6 items-center justify-center rounded-full bg-surface2 text-ink-soft" title="Has notes">
-				<AlignLeft size={12} strokeWidth={2.4} />
+		{#if commentCount > 0}
+			<span class="inline-flex h-6 items-center gap-1 rounded-full bg-surface2 px-2 text-[11px] font-semibold text-ink-soft" title="Feedback notes">
+				<MessageSquare size={11} strokeWidth={2.4} /> {commentCount}
+			</span>
+		{/if}
+
+		{#if hasLink}
+			<span class="inline-flex h-6 w-6 items-center justify-center rounded-full bg-surface2 text-ink-soft" title="Has a link">
+				<Link2 size={12} strokeWidth={2.4} />
 			</span>
 		{/if}
 
@@ -141,10 +186,10 @@
 	{#if onMove}
 		<button
 			type="button"
-			class="mt-2.5 flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-line-soft text-sm font-semibold text-ink-soft hover:text-ink md:hidden"
+			class="mt-2.5 flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-line-soft text-sm font-semibold text-ink-soft hover:text-ink"
 			on:click|stopPropagation={onMove}
 		>
-			<MoveRight size={16} strokeWidth={2.4} /> Move
+			<MoveRight size={16} strokeWidth={2.4} /> Triage / Move
 		</button>
 	{/if}
 </article>
