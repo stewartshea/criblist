@@ -18,10 +18,14 @@ If anything here is unclear,
 ## Self-hosted: nothing to collect
 
 If you run CribList yourself, there is no account we hold and no server of ours
-that ever sees your data. The app does not phone home — no telemetry, no
-analytics, no crash reporting, no advertising, not even opt-in, because there is
-no code path that would send anything anywhere. Every list, project, task,
-label, and comment you create lives in your own database, on your own hardware.
+that ever sees your data. The app does not phone home: no telemetry, no
+analytics, no crash reporting, and no advertising — and none of it is on by
+default. It is the same code that runs on My CribList, so an optional anonymous
+usage count (see
+[My CribList: what we store](#my-criblist-what-we-store)) exists in it, but it is
+**off**: nothing leaves your server unless you turn such an option on. Every
+list, project, task, label, and comment you create lives in your own database,
+on your own hardware.
 
 The only person who can read that data is someone with access to your server and
 your `CRIBLIST_MASTER_KEY`. The maintainer of CribList is not one of those
@@ -37,8 +41,11 @@ here is exactly what that is:
 - **Your household's data** — every list, project, board, task, subtask, label,
   and note, plus who each one is shared with.
 - **Very little else.** There is no analytics, no telemetry, no tracking pixels,
-  and no advertising. There is nothing to "improve the product" with, because
-  nothing reports back.
+  and no advertising, and nothing reports back on its own. If the project ever
+  adds an anonymous usage count to My CribList, it will be **opt-in and off by
+  default**, will count only (how many households, lists, projects, and tasks),
+  will **never** include your content or anything that identifies your household,
+  and will be written up here before it ships.
 
 ## Where it lives
 

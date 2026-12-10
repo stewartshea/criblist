@@ -198,8 +198,10 @@ share modes, and honest refresh-timing expectations.
 
 ## What it deliberately does not do
 
-- **No telemetry, and no analytics.** CribList does not phone home. There is
-  nothing to opt out of.
+- **No telemetry, and no analytics.** CribList does not phone home, and nothing
+  reports back by default. If the hosted service ever counts usage, it is
+  **opt-in and off unless you enable it**, and it counts lists, projects, and
+  tasks — never their contents.
 - **No accounts-within-accounts, no social feed, no sharing by default.**
   People are added to your household deliberately.
 - **No model inside CribList.** Agent access (MCP) lets an agent *you* run read

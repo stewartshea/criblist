@@ -45,10 +45,10 @@ Worth being explicit, because "no" is easier to respect when it is written down.
 
 | Not doing | Why |
 | --- | --- |
-| **Telemetry or analytics** | Not even opt-in. A household list app that reports home is a surveillance tool. |
+| **Silent telemetry or analytics** | Nothing reports home by default in either setup — a household list app that phones home is a surveillance tool. If the hosted service ever counts usage, it is **opt-in and off unless you enable it**, it counts only (how many lists, projects, and tasks), and it never includes your content. |
 | **A real-time multiplayer sync engine** | CribList is a household list app, not a shared-document editor. The offline outbox covers the common disconnected case honestly instead of pretending to be operational-transform. |
 | **Third-party accounts or social login** | More external dependencies, and more ways a household's data reaches a server that is not yours. An email and a password is the whole account. |
-| **A hosted CribList service** | CribList is self-hosted, full stop. No feature is behind a signup, and there is nothing to outgrow. |
+| **A closed or paid build** | There *is* a hosted service — [My CribList](../my-criblist/) — but it is the **same Apache-2.0 code** run for you in Canada, and it is free. No feature is withheld from it, and none is withheld from self-hosting. What will not exist is a proprietary build or a paywalled feature. |
 | **A model inside CribList** | The [MCP server](../reference/agent-access/) lets an agent *you* run read and write through CribList. CribList itself runs no model, generates no summaries, and does nothing when no agent is attached. |
 
 ## Shipped
