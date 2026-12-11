@@ -79,6 +79,14 @@ export interface Family {
 	templateCount?: number;
 	/** The household's IANA timezone (see `GET /api/v1/bootstrap`). */
 	timezone?: string;
+	/** The household weather location name, or null when unset. */
+	weatherLocationName?: string | null;
+	weatherLatitude?: number | null;
+	weatherLongitude?: number | null;
+	/** The household's preferred temperature unit for the weather briefing. */
+	temperatureUnit?: TemperatureUnit;
+	/** True once a full weather location is configured for the household. */
+	weatherConfigured?: boolean;
 }
 
 export interface TrashItem {
@@ -248,6 +256,59 @@ export interface CalendarRangeResponse {
 	events: CalendarEventItem[];
 	tasks: CalendarTaskItem[];
 	availability: Record<string, DayAvailability>;
+}
+
+// ---------------------------------------------------------------------------
+// Weather — the My Day briefing + weather-aware Day Planner
+// (see api/src/weather.ts and api/src/routes/weather.ts)
+// ---------------------------------------------------------------------------
+
+/** The household's preferred temperature unit. */
+export type TemperatureUnit = 'fahrenheit' | 'celsius';
+
+/**
+ * How the current weather should bias the Day Planner:
+ *   - `outdoor_friendly` — clear, mild, dry
+ *   - `indoor_preferred` — wet, snowy, foggy, or extreme
+ *   - `neutral`          — overcast or otherwise unremarkable
+ */
+export type WeatherPlannerCategory = 'outdoor_friendly' | 'indoor_preferred' | 'neutral';
+
+export interface WeatherLocation {
+	name: string;
+	latitude: number;
+	longitude: number;
+}
+
+export interface WeatherCurrent {
+	temperature: number;
+	apparentTemperature: number | null;
+	high: number | null;
+	low: number | null;
+	/** Today's maximum chance of precipitation, 0–100, or null. */
+	precipitationProbability: number | null;
+	weatherCode: number;
+	condition: string;
+	category: WeatherPlannerCategory;
+	isDay: boolean;
+}
+
+export interface WeatherResponse {
+	configured: boolean;
+	location: WeatherLocation | null;
+	temperatureUnit: TemperatureUnit;
+	current: WeatherCurrent | null;
+	fetchedAt: string | null;
+	error: string | null;
+}
+
+/** One candidate from the place-name search. */
+export interface WeatherLocationOption {
+	name: string;
+	admin1: string | null;
+	country: string | null;
+	latitude: number;
+	longitude: number;
 }
 
 export interface Member {

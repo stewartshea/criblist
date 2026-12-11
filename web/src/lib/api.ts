@@ -39,10 +39,14 @@ import type {
 	TemplateBlueprint,
 	TemplateRecord,
 	TemplatesListResponse,
+	TemperatureUnit,
 	TrashItem,
 	User,
 	ViewMode,
-	Visibility
+	Visibility,
+	WeatherLocation,
+	WeatherLocationOption,
+	WeatherResponse
 } from './types';
 
 /** Fired after any successful non-GET mutation so views can refresh badges. */
@@ -433,6 +437,33 @@ export const calendarsAPI = {
 			.then((r) => r.data),
 	setTimezone: (timezone: string) =>
 		api.patch<{ timezone: string }>('/calendars/settings', { timezone }).then((r) => r.data)
+};
+
+// ---------------------------------------------------------------------------
+// Weather — the My Day briefing + weather-aware Day Planner
+// (see api/src/routes/weather.ts)
+// ---------------------------------------------------------------------------
+
+export interface WeatherLocationUpdate {
+	name: string;
+	latitude: number;
+	longitude: number;
+	temperatureUnit?: TemperatureUnit;
+}
+
+export const weatherAPI = {
+	/** The household location config plus the current/today forecast. */
+	current: () => api.get<WeatherResponse>('/weather').then((r) => r.data),
+	/** Search place names (Open-Meteo geocoding proxy). */
+	searchLocations: (query: string) =>
+		api
+			.get<{ locations: WeatherLocationOption[] }>('/weather/locations', { params: { q: query } })
+			.then((r) => r.data.locations),
+	/** Set the household weather location and/or temperature unit. */
+	setLocation: (body: WeatherLocationUpdate) =>
+		api
+			.put<{ location: WeatherLocation; temperatureUnit: TemperatureUnit }>('/weather/location', body)
+			.then((r) => r.data)
 };
 
 // ---------------------------------------------------------------------------

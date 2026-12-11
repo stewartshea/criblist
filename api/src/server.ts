@@ -22,6 +22,7 @@ import { settingsRoutes } from './routes/settings';
 import { templateRoutes } from './routes/templates';
 import { workspaceRoutes } from './routes/workspace';
 import { publicCalendarRoutes, calendarRoutes } from './routes/calendars';
+import { weatherRoutes } from './routes/weather';
 import mcpRoutes from './routes/mcp';
 import { createMcpEndpoint } from './mcp/handler';
 import { setInternalFetch } from './mcp/caller';
@@ -60,6 +61,9 @@ app.route('/api/v1/templates', templateRoutes);
 // Calendar sync: outbound ICS tokens, inbound feeds, the unified range, and the
 // household timezone. Mounted before the catch-all workspace group.
 app.route('/api/v1/calendars', calendarRoutes);
+// Weather for the My Day briefing + Day Planner (household location, Open-Meteo
+// forecast and geocoding). Mounted before the catch-all workspace group.
+app.route('/api/v1/weather', weatherRoutes);
 // Public outbound ICS subscription — deliberately outside /api/v1: it
 // authenticates with a SHA-256-hashed `cl_cal_` token in the registry, not a JWT.
 app.route('/api/cal', publicCalendarRoutes);

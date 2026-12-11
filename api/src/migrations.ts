@@ -609,4 +609,36 @@ export const FAMILY_MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    // The household's weather location, used by the My Day briefing and the
+    // weather-aware Day Planner. The location is a single household setting
+    // (not per-user): one home, one forecast. It is optional — a household that
+    // never configures it simply sees no weather, and the Day Planner falls
+    // back to calendar-capacity + high-signal task suggestions.
+    //
+    // Coordinates are stored in the household's chosen unit context but the
+    // forecast itself is fetched in `temperature_unit` so the client renders
+    // exactly what the household asked for. Guarded with `run` because SQLite
+    // has no ADD COLUMN IF NOT EXISTS: a database provisioned at an earlier
+    // version already carries the original `households` columns and the adds
+    // must be a no-op there rather than throwing and blocking the open.
+    version: 8,
+    name: 'family-weather-location',
+    run: (raw) => {
+      const householdColumns = raw.pragma('table_info(households)') as Array<{ name: string }>;
+      const has = (name: string) => householdColumns.some((c) => c.name === name);
+      if (!has('weather_location_name')) {
+        raw.exec('ALTER TABLE households ADD COLUMN weather_location_name TEXT');
+      }
+      if (!has('weather_latitude')) {
+        raw.exec('ALTER TABLE households ADD COLUMN weather_latitude REAL');
+      }
+      if (!has('weather_longitude')) {
+        raw.exec('ALTER TABLE households ADD COLUMN weather_longitude REAL');
+      }
+      if (!has('temperature_unit')) {
+        raw.exec("ALTER TABLE households ADD COLUMN temperature_unit TEXT NOT NULL DEFAULT 'fahrenheit'");
+      }
+    },
+  },
 ];
