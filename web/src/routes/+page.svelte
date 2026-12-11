@@ -261,11 +261,6 @@
 			</select>
 		</div>
 	</header>
-	{#if smart === 'my_day'}
-		<div class="mb-4">
-			<MyDayBriefing />
-		</div>
-	{/if}
 	<ListView
 		tasks={smartList}
 		smartView={smart}
@@ -275,7 +270,17 @@
 		activeLabels={labelFilter}
 		onToggleLabel={toggleLabelFilter}
 		onClearLabels={clearLabelFilter}
-	/>
+	>
+		<!-- On My Day the quick-add sits above the briefing, so the add bar is the
+		     first thing on the page (and on screen) on mobile. The wrapper stays a
+		     direct child of ListView (a Svelte requirement) and is hidden off My
+		     Day so it contributes no spacing there. -->
+		<div slot="afterQuickAdd" class="mb-1" class:hidden={smart !== 'my_day'}>
+			{#if smart === 'my_day'}
+				<MyDayBriefing />
+			{/if}
+		</div>
+	</ListView>
 {:else if container}
 	<header class="mb-4 flex flex-wrap items-center gap-3">
 		<span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-surface2 text-primary border border-line-soft">
