@@ -155,6 +155,9 @@ Set the repository secret `DISCORD_WEBHOOK` to the channel webhook. Without
 it the script logs a message and succeeds, so forks and local runs still work;
 fork pull requests cannot read the secret and therefore stay quiet.
 
+Releases post to their own channel through the `DISCORD_RELEASES_WEBHOOK`
+secret instead, so release traffic is kept out of the general CI channel.
+
 ## Architecture
 
 - **Backend** — TypeScript + [Hono](https://hono.dev), JWT auth, Zod validation
