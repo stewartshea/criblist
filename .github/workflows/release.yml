@@ -291,8 +291,14 @@ jobs:
             echo "ovh-flux now pins the cluster's CribList images to this release. Flux reconciles within its interval; \`kubectl --context kubernetes-admin@prod-saz -n criblist get deployment\` will show the new tag once it lands."
           } >> "$GITHUB_STEP_SUMMARY"
 
+  # The releases channel should read as a changelog, not a run log: on a
+  # successful release this announces the release itself — its tag and the
+  # notes GitHub generated from the merged PRs since the previous tag — rather
+  # than whether the run passed. A release that never happened has no notes to
+  # announce, so it falls back to a short failure notice; either way the channel
+  # hears about it, and a dry run stays silent.
   notify:
-    name: Notify Discord
+    name: Announce the release
     needs: [release, deploy]
     if: always()
     runs-on: ubuntu-latest
@@ -300,16 +306,19 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Post the result
+      - name: Post the release notes
+        if: ${{ !inputs.dry_run && needs.release.result == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_RELEASES_WEBHOOK }}
+          RELEASE_TAG: ${{ needs.release.outputs.tag }}
+        run: node scripts/notify-release.mjs
+
+      - name: Post a failure notice
+        if: ${{ !inputs.dry_run && needs.release.result != 'success' }}
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_RELEASES_WEBHOOK }}
-          DISCORD_TITLE: ${{ inputs.dry_run && 'Release dry run' || format('Release {0}', needs.release.outputs.tag || '') }}
-          DISCORD_STATUS: ${{ (needs.release.result == 'failure' || needs.deploy.result == 'failure') && 'failure' || (needs.release.result == 'cancelled' || needs.deploy.result == 'cancelled') && 'cancelled' || 'success' }}
-          DISCORD_DESCRIPTION: ${{ inputs.dry_run && 'Resolved the version and stopped before tagging.' || 'Tagged the release, published the images, and pinned the cluster to them.' }}
-          DISCORD_FIELDS: |
-            [
-              {"name":"Release","value":"${{ needs.release.result }}","inline":true},
-              {"name":"Deploy","value":"${{ needs.deploy.result }}","inline":true},
-              {"name":"Tag","value":"${{ needs.release.outputs.tag || 'none' }}","inline":true}
-            ]
+          DISCORD_TITLE: Release failed
+          DISCORD_STATUS: failure
+          DISCORD_DESCRIPTION: The release run did not finish, so no release was announced. Check the run for details.
         run: node scripts/notify-discord.mjs
