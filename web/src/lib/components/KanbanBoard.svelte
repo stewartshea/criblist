@@ -4,6 +4,7 @@
 	// with a column switcher and a 1-tap Triage control, so a phone never has to
 	// fight two axes of scrolling.
 	import { Plus, X, MoreHorizontal, MoveRight, Check, GripVertical, ArrowLeft, ArrowRight } from 'lucide-svelte';
+	import { onDestroy } from 'svelte';
 	import { appStore, columnsFor, containerActions, customFieldsForContainer, taskActions } from '$lib/stores/app';
 	import { groupTasksByLabel, sortTasks, taskMatchesLabels, UNLABELED } from '$lib/sort';
 	import {
@@ -30,6 +31,13 @@
 	let dragColumnId: number | null = null;
 	let dragColumnOver: number | null = null;
 	let dragColumnBefore = true;
+	// A clone of the dragged column that we move with the cursor ourselves. The
+	// browser's own drag image is unreliable — it can show only the handle, or
+	// clip the column to the scrolling track — so the cards would not appear to
+	// travel with it. This proxy is a real element, so it always carries them.
+	let dragProxyEl: HTMLElement | null = null;
+	let dragProxyDX = 0;
+	let dragProxyDY = 0;
 	let composer: number | null = null;
 	let composerText = '';
 	let addColumnOpen = false;
@@ -210,28 +218,50 @@
 		if (typeof document === 'undefined') return;
 		const lane = document.getElementById(`lane-${column.id}`);
 		if (!lane) return;
-		// The ghost that follows the cursor is a snapshot of the whole lane, so
-		// the cards come along. Pointing setDragImage at the live node lets some
-		// browsers fall back to the drag handle (or clip the column to the
-		// scrolling track); a clone pinned to the body always carries the cards.
 		const rect = lane.getBoundingClientRect();
-		const ghost = lane.cloneNode(true) as HTMLElement;
-		ghost.removeAttribute('id');
-		ghost.style.position = 'fixed';
-		ghost.style.top = '-10000px';
-		ghost.style.left = '0';
-		ghost.style.width = `${rect.width}px`;
-		ghost.style.margin = '0';
-		ghost.style.pointerEvents = 'none';
-		ghost.setAttribute('aria-hidden', 'true');
-		document.body.appendChild(ghost);
-		dt.setDragImage(ghost, 24, 24);
-		requestAnimationFrame(() => ghost.remove());
+		dragProxyDX = event.clientX - rect.left;
+		dragProxyDY = event.clientY - rect.top;
+		const proxy = lane.cloneNode(true) as HTMLElement;
+		proxy.removeAttribute('id');
+		proxy.setAttribute('aria-hidden', 'true');
+		proxy.classList.add('shadow-soft');
+		Object.assign(proxy.style, {
+			position: 'fixed',
+			left: `${rect.left}px`,
+			top: `${rect.top}px`,
+			width: `${rect.width}px`,
+			margin: '0',
+			pointerEvents: 'none',
+			zIndex: '60',
+			opacity: '0.92'
+		});
+		document.body.appendChild(proxy);
+		dragProxyEl = proxy;
+		// Hide the browser's own drag image; the proxy is the visible column.
+		const blank = document.createElement('img');
+		blank.alt = '';
+		blank.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+		blank.style.cssText = 'position:fixed;top:-100px;left:-100px;width:1px;height:1px';
+		document.body.appendChild(blank);
+		dt.setDragImage(blank, 0, 0);
+		requestAnimationFrame(() => blank.remove());
 	}
 	function onColumnDragEnd() {
 		dragColumnId = null;
 		dragColumnOver = null;
+		clearDragProxy();
 	}
+	function clearDragProxy() {
+		dragProxyEl?.remove();
+		dragProxyEl = null;
+	}
+	/** Keep the proxy under the cursor as the drag moves. */
+	function onWindowDragMove(event: DragEvent) {
+		if (!dragProxyEl) return;
+		dragProxyEl.style.left = `${event.clientX - dragProxyDX}px`;
+		dragProxyEl.style.top = `${event.clientY - dragProxyDY}px`;
+	}
+	onDestroy(clearDragProxy);
 	function onColumnDragOver(event: DragEvent, column: Column) {
 		if (!isColumnDrag(event)) return;
 		event.preventDefault();
@@ -247,6 +277,7 @@
 		const before = dragColumnBefore;
 		dragColumnId = null;
 		dragColumnOver = null;
+		clearDragProxy();
 		if (!sourceId) return;
 		const from = columns.findIndex((c) => c.id === sourceId);
 		let to = columns.findIndex((c) => c.id === column.id);
@@ -280,6 +311,8 @@
 		await containerActions.addColumn(container, title, 'default', side === 'left' ? index : index + 1);
 	}
 </script>
+
+<svelte:window on:dragover={onWindowDragMove} on:drag={onWindowDragMove} />
 
 <div class="mb-3">
 	<LabelFilterBar tasks={tasks} {activeLabels} onToggle={onToggleLabel} onClear={onClearLabels} />
