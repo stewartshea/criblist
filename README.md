@@ -156,7 +156,11 @@ it the script logs a message and succeeds, so forks and local runs still work;
 fork pull requests cannot read the secret and therefore stay quiet.
 
 Releases post to their own channel through the `DISCORD_RELEASES_WEBHOOK`
-secret instead, so release traffic is kept out of the general CI channel.
+secret instead, so release traffic is kept out of the general CI channel. That
+message is the release itself, not the run: `scripts/notify-release.mjs`
+announces the tag and the notes GitHub generated from the merged PRs, so the
+channel reads as a changelog. A release that never finished has no notes, so it
+falls back to a short failure notice.
 
 ## Architecture
 
