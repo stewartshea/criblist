@@ -51,6 +51,9 @@ The planning path on desktop browsers:
 
 - **Horizontal-scrolling columns** with **draggable cards** between them, plus
   an **expand-width toggle** so wide boards can use the full browser window.
+- **Rearrange columns** by dragging their handle, or from the column menu — and
+  **add a column** to the left or right of any existing one, so a new stage can
+  sit earlier in the flow instead of only at the far right.
 - A **column quick-add** at the foot of each lane, **label color bars** drawn
   from theme tokens, **due badges**, **checklist progress bars**, and
   **assignee avatar pills**.

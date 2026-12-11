@@ -106,7 +106,13 @@ in one view is checked off in the other.
 
 - **Drag a card** to another column to change its status. The move is saved in a
   single transaction, and the board remembers that you were in Board view.
-- **Add a column** (for example **To do**, **Doing**, **Done**) and name it.
+- **Rearrange the columns** themselves — drag a column by its handle on
+  desktop, or open a column's menu (`⋮`) and **Move left** / **Move right**,
+  which works the same on a phone.
+- **Add a column** (for example **To do**, **Doing**, **Done**) and name it. The
+  menu on any column also lets you add a new one **to its left or right**, so a
+  stage that belongs earlier in the flow does not have to be dragged in from the
+  end.
 - **Label color bars** on a card come from theme tokens, so they read correctly
   in all 16 presets.
 - A **checklist progress bar** and `2/5` count show subtask completion.

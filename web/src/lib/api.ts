@@ -708,7 +708,10 @@ export const columnsAPI = {
 	}) => api.post<{ column: Column }>('/columns', body).then((r) => r.data.column),
 	update: (id: number, body: Partial<Pick<Column, 'title' | 'position' | 'wipLimit' | 'color' | 'role'>>) =>
 		api.patch<{ column: Column }>(`/columns/${id}`, body).then((r) => r.data.column),
-	remove: (id: number) => api.delete(`/columns/${id}`).then((r) => r.data)
+	remove: (id: number) => api.delete(`/columns/${id}`).then((r) => r.data),
+	/** Rewrite a board's column order in one transaction (left to right). */
+	reorder: (body: { listId?: number | null; projectId?: number | null; order: number[] }) =>
+		api.post<{ columns: Column[] }>('/columns/reorder', body).then((r) => r.data.columns)
 };
 
 // ---------------------------------------------------------------------------

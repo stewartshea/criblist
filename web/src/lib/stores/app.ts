@@ -771,6 +771,57 @@ export const commentActions = {
 // Container + column mutations
 // ---------------------------------------------------------------------------
 
+/** Replace one container's column array in the store. */
+function setContainerColumns(kind: Container['kind'], id: number, columns: Column[]): void {
+	appStore.update((s) => ({
+		...s,
+		containers: s.containers.map((c) => (c.kind === kind && c.id === id ? { ...c, columns } : c))
+	}));
+}
+
+/** Rewrite positions to a clean 0..n-1 run for the given order. */
+function reindexColumns(columns: Column[]): Column[] {
+	return columns.map((column, position) => ({ ...column, position }));
+}
+
+/**
+ * A container created before board columns were persisted has no `columns`
+ * rows; `columnsFor` synthesises the defaults. Materialise them on the server
+ * the first time the board is rearranged or extended, so a synthetic column is
+ * never silently dropped when the first real one is added.
+ */
+async function ensureColumns(container: Container): Promise<Column[]> {
+	const existing = columnsFor(container);
+	if (existing.length === 0 || (container.columns && container.columns.length > 0)) return existing;
+	const created: Column[] = [];
+	for (const column of existing) {
+		try {
+			created.push(
+				await columnsAPI.create({
+					listId: container.kind === 'list' ? container.id : null,
+					projectId: container.kind === 'project' ? container.id : null,
+					title: column.title,
+					color: column.color ?? null,
+					wipLimit: column.wipLimit ?? null,
+					position: column.position
+				})
+			);
+		} catch (err) {
+			fail(errorMessage(err, 'Could not prepare the board columns.'));
+			return existing;
+		}
+	}
+	setContainerColumns(container.kind, container.id, created);
+	return created;
+}
+
+function columnParent(container: Container): { listId: number | null; projectId: number | null } {
+	return {
+		listId: container.kind === 'list' ? container.id : null,
+		projectId: container.kind === 'project' ? container.id : null
+	};
+}
+
 export const containerActions = {
 	async create(input: ContainerCreate & { kind: Container['kind']; description?: string | null }): Promise<Container | null> {
 		if (isOffline()) {
@@ -859,24 +910,39 @@ export const containerActions = {
 		}
 	},
 
-	async addColumn(container: Container, title: string, role: ColumnRole = 'default'): Promise<void> {
+	/**
+	 * Add a column. Without an `index` it lands at the far right; with one it is
+	 * inserted at that spot — so a new stage can go *before* an existing column
+	 * when the flow calls for it.
+	 */
+	async addColumn(container: Container, title: string, role: ColumnRole = 'default', index?: number): Promise<void> {
 		const clean = title.trim();
 		if (!clean) return;
-		const columns = columnsFor(container);
+		const existing = await ensureColumns(container);
+		const insertAt = index === undefined ? existing.length : Math.max(0, Math.min(index, existing.length));
 		try {
 			const column = await columnsAPI.create({
 				listId: container.kind === 'list' ? container.id : null,
 				projectId: container.kind === 'project' ? container.id : null,
 				title: clean,
 				role,
-				position: columns.length
+				position: insertAt
 			});
-			appStore.update((s) => ({
-				...s,
-				containers: s.containers.map((c) =>
-					c.kind === container.kind && c.id === container.id ? { ...c, columns: [...c.columns, column] } : c
-				)
-			}));
+			const next = [...existing];
+			next.splice(insertAt, 0, column);
+			setContainerColumns(container.kind, container.id, reindexColumns(next));
+			if (next.some((c) => c.id < 0)) return;
+			try {
+				// The create left a duplicate position; normalise the run so the
+				// new column lands exactly where it was inserted on reload too.
+				const saved = await columnsAPI.reorder({
+					...columnParent(container),
+					order: next.map((c) => c.id)
+				});
+				setContainerColumns(container.kind, container.id, saved);
+			} catch {
+				/* the optimistic order stands; a reload re-sorts by position then id */
+			}
 		} catch (err) {
 			fail(errorMessage(err, 'Could not add the column.'));
 		}
@@ -896,6 +962,30 @@ export const containerActions = {
 			await columnsAPI.update(columnId, { role });
 		} catch (err) {
 			fail(errorMessage(err, 'Could not update the column.'));
+		}
+	},
+
+	/** Move a column to a new left-to-right index (0-based, final position). */
+	async moveColumn(container: Container, columnId: number, toIndex: number): Promise<void> {
+		const ordered = await ensureColumns(container);
+		const from = ordered.findIndex((c) => c.id === columnId);
+		if (from === -1) return;
+		const next = [...ordered];
+		const [moved] = next.splice(from, 1);
+		next.splice(Math.max(0, Math.min(toIndex, next.length)), 0, moved);
+		if (next.every((c, i) => c.id === ordered[i]?.id)) return;
+
+		setContainerColumns(container.kind, container.id, reindexColumns(next));
+		if (next.some((c) => c.id < 0)) return;
+		try {
+			const saved = await columnsAPI.reorder({
+				...columnParent(container),
+				order: next.map((c) => c.id)
+			});
+			setContainerColumns(container.kind, container.id, saved);
+		} catch (err) {
+			fail(errorMessage(err, 'Could not rearrange the columns.'));
+			setContainerColumns(container.kind, container.id, ordered);
 		}
 	},
 

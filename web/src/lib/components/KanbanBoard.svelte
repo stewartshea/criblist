@@ -3,7 +3,7 @@
 	// them. On mobile the board becomes a single snap-scrolling column at a time
 	// with a column switcher and a 1-tap Triage control, so a phone never has to
 	// fight two axes of scrolling.
-	import { Plus, X, MoreHorizontal, MoveRight, Check } from 'lucide-svelte';
+	import { Plus, X, MoreHorizontal, MoveRight, Check, GripVertical, ArrowLeft, ArrowRight } from 'lucide-svelte';
 	import { appStore, columnsFor, containerActions, customFieldsForContainer, taskActions } from '$lib/stores/app';
 	import { groupTasksByLabel, sortTasks, taskMatchesLabels, UNLABELED } from '$lib/sort';
 	import {
@@ -27,6 +27,9 @@
 
 	let dragTaskId: number | null = null;
 	let dragOverColumn: number | null = null;
+	let dragColumnId: number | null = null;
+	let dragColumnOver: number | null = null;
+	let dragColumnBefore = true;
 	let composer: number | null = null;
 	let composerText = '';
 	let addColumnOpen = false;
@@ -36,6 +39,7 @@
 	// Column `•••` menu.
 	let columnMenu: number | null = null;
 	let renameText = '';
+	let newColumnText = '';
 
 	// The 1-step Triage & Move modal.
 	let triageTask: Task | null = null;
@@ -150,6 +154,7 @@
 	function openColumnMenu(column: Column) {
 		columnMenu = columnMenu === column.id ? null : column.id;
 		renameText = column.title;
+		newColumnText = '';
 	}
 	async function saveRename(event: SubmitEvent, columnId: number) {
 		event.preventDefault();
@@ -188,6 +193,72 @@
 		if (typeof document === 'undefined') return;
 		document.getElementById(`lane-${id}`)?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
 	}
+
+	// --- Column reordering ---------------------------------------------------
+	// Columns are dragged by their handle (cards keep their own drag payload on
+	// `text/plain`), so the two drags never collide. Dropping on the left or
+	// right half of a lane inserts before or after it.
+	function isColumnDrag(event: DragEvent): boolean {
+		return !!event.dataTransfer && Array.from(event.dataTransfer.types).includes('application/x-criblist-column');
+	}
+	function onColumnDragStart(event: DragEvent, column: Column) {
+		dragColumnId = column.id;
+		event.dataTransfer?.setData('application/x-criblist-column', String(column.id));
+		if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
+		const lane = typeof document !== 'undefined' ? document.getElementById(`lane-${column.id}`) : null;
+		if (lane && event.dataTransfer) event.dataTransfer.setDragImage(lane, 24, 24);
+	}
+	function onColumnDragEnd() {
+		dragColumnId = null;
+		dragColumnOver = null;
+	}
+	function onColumnDragOver(event: DragEvent, column: Column) {
+		if (!isColumnDrag(event)) return;
+		event.preventDefault();
+		if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+		dragColumnOver = column.id;
+		const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+		dragColumnBefore = event.clientX < rect.left + rect.width / 2;
+	}
+	async function onColumnDrop(event: DragEvent, column: Column) {
+		if (!isColumnDrag(event)) return;
+		event.preventDefault();
+		const sourceId = dragColumnId ?? Number(event.dataTransfer?.getData('application/x-criblist-column'));
+		const before = dragColumnBefore;
+		dragColumnId = null;
+		dragColumnOver = null;
+		if (!sourceId) return;
+		const from = columns.findIndex((c) => c.id === sourceId);
+		let to = columns.findIndex((c) => c.id === column.id);
+		if (from === -1 || to === -1) return;
+		if (!before) to += 1;
+		if (from < to) to -= 1;
+		if (to === from) return;
+		await containerActions.moveColumn(container, sourceId, to);
+	}
+	function columnIndex(id: number): number {
+		return columns.findIndex((c) => c.id === id);
+	}
+	/** Shift the open column one slot left or right (from the `•••` menu). */
+	async function moveColumnBy(delta: number) {
+		const id = columnMenu;
+		const from = columnIndex(id ?? -1);
+		columnMenu = null;
+		if (id === null || from === -1) return;
+		const to = from + delta;
+		if (to < 0 || to >= columns.length) return;
+		await containerActions.moveColumn(container, id, to);
+	}
+	/** Insert a new column just left or right of the open one. */
+	async function insertColumnRelative(side: 'left' | 'right') {
+		const id = columnMenu;
+		const title = newColumnText.trim();
+		const index = columnIndex(id ?? -1);
+		columnMenu = null;
+		newColumnText = '';
+		if (id === null || index === -1 || !title) return;
+		await containerActions.addColumn(container, title, 'default', side === 'left' ? index : index + 1);
+	}
 </script>
 
 <div class="mb-3">
@@ -221,20 +292,45 @@
 		{@const over = dragOverColumn === group.column.id}
 		{@const overLimit = group.column.wipLimit !== null && group.column.wipLimit !== undefined && group.items.length > group.column.wipLimit}
 		{@const rejected = isRejectedColumn(group.column)}
+		{@const colIndex = columns.findIndex((c) => c.id === group.column.id)}
 		<div
 			id="lane-{group.column.id}"
-			class="w-[88vw] shrink-0 snap-center rounded-xl border p-3 transition-colors md:w-80 md:snap-align-none {over
+			class="relative w-[88vw] shrink-0 snap-center rounded-xl border p-3 transition-colors md:w-80 md:snap-align-none {over
 				? 'border-accent'
 				: 'border-line-soft'} {rejected ? 'bg-surface2/45' : 'bg-surface2/70'}"
 			role="group"
 			aria-label={group.column.title}
-			on:dragover={(e) => onDragOver(e, group.column.id)}
-			on:drop={(e) => onDrop(e, group.column.id)}
+			on:dragover={(e) => {
+				if (isColumnDrag(e)) onColumnDragOver(e, group.column);
+				else onDragOver(e, group.column.id);
+			}}
+			on:drop={(e) => {
+				if (isColumnDrag(e)) void onColumnDrop(e, group.column);
+				else void onDrop(e, group.column.id);
+			}}
 			on:dragleave={() => {
 				if (dragOverColumn === group.column.id) dragOverColumn = null;
+				if (dragColumnOver === group.column.id) dragColumnOver = null;
 			}}
 		>
-			<header class="flex items-center gap-2 px-1 pb-2">
+			{#if dragColumnOver === group.column.id && dragColumnId !== group.column.id}
+				<div
+					class="pointer-events-none absolute inset-y-2 {dragColumnBefore ? 'left-0.5' : 'right-0.5'} w-1 rounded-full bg-accent"
+					aria-hidden="true"
+				></div>
+			{/if}
+			<header class="flex items-center gap-1.5 px-1 pb-2">
+				<button
+					type="button"
+					draggable="true"
+					class="hidden h-9 w-6 shrink-0 cursor-grab items-center justify-center rounded text-ink-soft hover:text-ink active:cursor-grabbing md:flex"
+					aria-label="Drag to reorder {group.column.title}"
+					title="Drag to reorder"
+					on:dragstart={(e) => onColumnDragStart(e, group.column)}
+					on:dragend={onColumnDragEnd}
+				>
+					<GripVertical size={16} strokeWidth={2.2} />
+				</button>
 				<h3 class="truncate text-sm font-bold {rejected ? 'text-ink-soft' : 'text-ink'}">{group.column.title}</h3>
 				<span
 					class="rounded-full px-1.5 text-[11px] font-bold {overLimit
@@ -298,6 +394,53 @@
 								<option value="done">Completion (Done / Purchased)</option>
 								<option value="rejected">Rejected / Archived</option>
 							</select>
+
+							<p class="mt-2 text-[11px] font-bold uppercase tracking-wide text-ink-soft">Position</p>
+							<div class="mt-0.5 flex gap-1">
+								<button
+									type="button"
+									class="flex h-9 flex-1 items-center justify-center gap-1 rounded-lg border border-line-soft text-xs font-semibold text-ink hover:bg-surface2 disabled:opacity-40"
+									disabled={colIndex <= 0}
+									on:click={() => moveColumnBy(-1)}
+								>
+									<ArrowLeft size={14} strokeWidth={2.4} /> Move left
+								</button>
+								<button
+									type="button"
+									class="flex h-9 flex-1 items-center justify-center gap-1 rounded-lg border border-line-soft text-xs font-semibold text-ink hover:bg-surface2 disabled:opacity-40"
+									disabled={colIndex === -1 || colIndex >= columns.length - 1}
+									on:click={() => moveColumnBy(1)}
+								>
+									Move right <ArrowRight size={14} strokeWidth={2.4} />
+								</button>
+							</div>
+
+							<p class="mt-2 text-[11px] font-bold uppercase tracking-wide text-ink-soft">New column</p>
+							<input
+								class="mt-0.5 h-9 w-full rounded-lg border border-line bg-surface px-2 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-accent"
+								placeholder="Title…"
+								bind:value={newColumnText}
+								aria-label="New column title"
+							/>
+							<div class="mt-1 flex gap-1">
+								<button
+									type="button"
+									class="h-9 flex-1 rounded-lg bg-primary px-2 text-xs font-semibold text-on-primary disabled:opacity-50"
+									disabled={!newColumnText.trim()}
+									on:click={() => insertColumnRelative('left')}
+								>
+									Add left
+								</button>
+								<button
+									type="button"
+									class="h-9 flex-1 rounded-lg bg-primary px-2 text-xs font-semibold text-on-primary disabled:opacity-50"
+									disabled={!newColumnText.trim()}
+									on:click={() => insertColumnRelative('right')}
+								>
+									Add right
+								</button>
+							</div>
+
 							<button
 								type="button"
 								class="mt-2 flex h-9 w-full items-center gap-2 rounded-lg px-2 text-sm font-semibold text-danger-text hover:bg-surface2"
