@@ -285,13 +285,26 @@ workspaceRoutes.get('/bootstrap', async (c) => {
   const role = (await familyRole(db, userId)) ?? 'member';
   const trashRetentionDays = await getTrashRetentionDays(db);
   const timezoneRes = await db.execute({
-    sql: 'SELECT timezone FROM households WHERE id = ? LIMIT 1',
+    sql: `SELECT timezone, weather_location_name, weather_latitude, weather_longitude, temperature_unit
+          FROM households WHERE id = ? LIMIT 1`,
     args: [NAMESPACE_HOUSEHOLD_ID],
   });
+  const householdRow = (timezoneRes.rows[0] as any) ?? {};
   const timezone =
-    typeof (timezoneRes.rows[0] as any)?.timezone === 'string'
-      ? String((timezoneRes.rows[0] as any).timezone)
-      : 'UTC';
+    typeof householdRow.timezone === 'string' ? String(householdRow.timezone) : 'UTC';
+  // The household weather location (optional). Coordinates are only surfaced
+  // together with a name; a partial row reads as unconfigured.
+  const weatherLocationName =
+    householdRow.weather_location_name == null ? null : String(householdRow.weather_location_name);
+  const weatherLatitude =
+    householdRow.weather_latitude == null ? null : Number(householdRow.weather_latitude);
+  const weatherLongitude =
+    householdRow.weather_longitude == null ? null : Number(householdRow.weather_longitude);
+  const temperatureUnit = householdRow.temperature_unit === 'celsius' ? 'celsius' : 'fahrenheit';
+  const weatherConfigured =
+    Boolean(weatherLocationName) &&
+    Number.isFinite(weatherLatitude) &&
+    Number.isFinite(weatherLongitude);
   const trashCountRes = await db.execute({
     sql: `SELECT
             (SELECT COUNT(*) FROM projects WHERE deleted_at IS NOT NULL AND (visibility = 'family' OR owner_user_id = ?)) +
@@ -467,8 +480,34 @@ workspaceRoutes.get('/bootstrap', async (c) => {
       ? { id: user.id, email: user.email, firstName: user.first_name, lastName: user.last_name, isPlatformAdmin: admin }
       : null,
     family: fam
-      ? { id: fam.family_id, name: fam.name, code: fam.family_code, role, trashRetentionDays, trashCount, templateCount, timezone }
-      : { id: familyId, role, trashRetentionDays, trashCount, templateCount, timezone },
+      ? {
+          id: fam.family_id,
+          name: fam.name,
+          code: fam.family_code,
+          role,
+          trashRetentionDays,
+          trashCount,
+          templateCount,
+          timezone,
+          weatherLocationName,
+          weatherLatitude,
+          weatherLongitude,
+          temperatureUnit,
+          weatherConfigured,
+        }
+      : {
+          id: familyId,
+          role,
+          trashRetentionDays,
+          trashCount,
+          templateCount,
+          timezone,
+          weatherLocationName,
+          weatherLatitude,
+          weatherLongitude,
+          temperatureUnit,
+          weatherConfigured,
+        },
     members,
     customFields,
     projects,

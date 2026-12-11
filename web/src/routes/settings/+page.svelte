@@ -2,7 +2,7 @@
 	import { onMount } from 'svelte';
 	import { browser } from '$app/environment';
 	import { goto } from '$app/navigation';
-	import { familiesAPI, flushOutbox, refreshOutboxCount, outboxCount, mcpTokensAPI, calendarsAPI } from '$lib/api';
+	import { familiesAPI, flushOutbox, refreshOutboxCount, outboxCount, mcpTokensAPI, calendarsAPI, weatherAPI } from '$lib/api';
 	import { appStore, customFieldActions, loadApp, resetApp } from '$lib/stores/app';
 	import { calendarActions } from '$lib/stores/calendar';
 	import { authActions } from '$lib/stores/auth';
@@ -32,7 +32,9 @@
 		Lock,
 		Users,
 		Pencil,
-		X
+		X,
+		MapPin,
+		CloudSun
 	} from 'lucide-svelte';
 	import { DOCS_URL, SUPPORT_URL, SECURITY_URL } from '$lib/links';
 	import type { Invitation, McpToken } from '$lib/api';
@@ -45,7 +47,9 @@
 		type CalendarTokenSummary,
 		type CustomField,
 		type CustomFieldType,
-		type Visibility
+		type TemperatureUnit,
+		type Visibility,
+		type WeatherLocationOption
 	} from '$lib/types';
 
 	let invitations: Invitation[] = [];
@@ -379,6 +383,96 @@
 		}
 	}
 
+	// ── Weather location ────────────────────────────────────────────────────
+	let weatherLocationName = '';
+	let weatherUnit: TemperatureUnit = 'fahrenheit';
+	let weatherConfigured = false;
+	let weatherQuery = '';
+	let weatherResults: WeatherLocationOption[] = [];
+	let weatherSearching = false;
+	let weatherSaving = false;
+	let weatherSearchTimer: ReturnType<typeof setTimeout> | null = null;
+
+	async function loadWeatherConfig() {
+		try {
+			const w = await weatherAPI.current();
+			weatherConfigured = w.configured;
+			weatherLocationName = w.location?.name ?? '';
+			weatherUnit = w.temperatureUnit;
+		} catch {
+			/* the section simply reads as unconfigured */
+		}
+	}
+
+	function weatherOptionLabel(opt: WeatherLocationOption): string {
+		return [opt.name, opt.admin1, opt.country].filter(Boolean).join(', ');
+	}
+
+	function onWeatherQueryInput() {
+		if (weatherSearchTimer) clearTimeout(weatherSearchTimer);
+		weatherSearchTimer = setTimeout(() => void searchWeather(), 350);
+	}
+
+	async function searchWeather() {
+		const q = weatherQuery.trim();
+		if (q.length < 2) {
+			weatherResults = [];
+			return;
+		}
+		weatherSearching = true;
+		try {
+			weatherResults = await weatherAPI.searchLocations(q);
+		} catch {
+			weatherResults = [];
+		} finally {
+			weatherSearching = false;
+		}
+	}
+
+	async function saveWeatherLocation(opt: WeatherLocationOption) {
+		weatherSaving = true;
+		try {
+			const res = await weatherAPI.setLocation({
+				name: weatherOptionLabel(opt),
+				latitude: opt.latitude,
+				longitude: opt.longitude,
+				temperatureUnit: weatherUnit
+			});
+			weatherLocationName = res.location.name;
+			weatherConfigured = true;
+			weatherQuery = '';
+			weatherResults = [];
+			notify(`Weather location set to ${res.location.name}.`);
+		} catch (err) {
+			fail(calError(err, 'Could not save the weather location.'));
+		} finally {
+			weatherSaving = false;
+		}
+	}
+
+	function handleDraftUnit(v: string) {
+		weatherUnit = v as TemperatureUnit;
+	}
+
+	async function saveWeatherUnit(unit: string) {
+		weatherUnit = unit as TemperatureUnit;
+		if (!weatherConfigured || !weatherLocationName) return;
+		weatherSaving = true;
+		try {
+			await weatherAPI.setLocation({
+				name: weatherLocationName,
+				latitude: $appStore.family?.weatherLatitude ?? 0,
+				longitude: $appStore.family?.weatherLongitude ?? 0,
+				temperatureUnit: weatherUnit
+			});
+			notify('Temperature unit updated.');
+		} catch (err) {
+			fail(calError(err, 'Could not change the temperature unit.'));
+		} finally {
+			weatherSaving = false;
+		}
+	}
+
 	$: mcpOrigin = browser ? window.location.origin : 'http://localhost:3011';
 	$: mcpConfig = newToken
 		? `{
@@ -680,6 +774,7 @@
 		void loadInvitations();
 		void loadMcpTokens();
 		void loadCalendars();
+		void loadWeatherConfig();
 	});
 
 	const card = 'rounded-2xl border border-line-soft bg-surface p-5 shadow-sm';
@@ -1297,6 +1392,89 @@
 				</ul>
 			{:else}
 				<p class="mt-3 text-sm text-ink-soft">No subscription links yet.</p>
+			{/if}
+		</div>
+	</section>
+
+	<section class={card} id="weather">
+		<h2 class="mb-1 flex items-center gap-2 font-display text-lg font-semibold text-ink">
+			<CloudSun size={18} strokeWidth={2.4} /> Weather
+		</h2>
+		<p class="mb-4 text-sm text-ink-soft">
+			Set the household location for the My Day briefing and the weather-aware Day Planner. The
+			forecast comes from Open-Meteo and needs no account or API key.
+		</p>
+
+		{#if weatherConfigured}
+			<div class="flex flex-wrap items-center gap-3 rounded-xl border border-line-soft p-3">
+				<span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-surface2 text-primary">
+					<MapPin size={16} strokeWidth={2.2} />
+				</span>
+				<div class="min-w-0 flex-1">
+					<p class="truncate text-sm font-semibold text-ink">{weatherLocationName}</p>
+					<p class="text-xs text-ink-soft">Used for the household weather briefing.</p>
+				</div>
+				<div class="shrink-0">
+					<span class="sr-only">Temperature unit</span>
+					<SegmentedControl
+						ariaLabel="Temperature unit"
+						value={weatherUnit}
+						options={[
+							{ value: 'fahrenheit', label: '°F' },
+							{ value: 'celsius', label: '°C' }
+						]}
+						onChange={(v) => saveWeatherUnit(v)}
+					/>
+				</div>
+			</div>
+		{/if}
+
+		<div class="mt-3 rounded-xl border border-line-soft p-3">
+			<label class={label} for="weather-location-search"
+				>{weatherConfigured ? 'Change location' : 'Location'}</label
+			>
+			<input
+				id="weather-location-search"
+				class={field}
+				placeholder="Search for your town or city…"
+				bind:value={weatherQuery}
+				on:input={onWeatherQueryInput}
+				aria-label="Search for a weather location"
+			/>
+			{#if !weatherConfigured}
+				<div class="mt-3">
+					<p class="mb-1.5 text-xs font-bold uppercase tracking-wide text-ink-soft">Temperature unit</p>
+					<SegmentedControl
+						ariaLabel="Temperature unit"
+						value={weatherUnit}
+						options={[
+							{ value: 'fahrenheit', label: '°F' },
+							{ value: 'celsius', label: '°C' }
+						]}
+						onChange={handleDraftUnit}
+					/>
+				</div>
+			{/if}
+			{#if weatherSearching}
+				<p class="mt-2 text-xs text-ink-soft">Searching…</p>
+			{:else if weatherResults.length > 0}
+				<ul class="mt-2 space-y-1">
+					{#each weatherResults as opt (weatherOptionLabel(opt))}
+						<li>
+							<button
+								type="button"
+								class="flex min-h-[44px] w-full items-center gap-2 rounded-lg border border-line-soft bg-surface px-3 text-left text-sm text-ink hover:border-line disabled:opacity-50"
+								disabled={weatherSaving}
+								on:click={() => saveWeatherLocation(opt)}
+							>
+								<MapPin size={14} strokeWidth={2.2} class="shrink-0 text-ink-soft" />
+								<span class="min-w-0 flex-1 truncate">{weatherOptionLabel(opt)}</span>
+							</button>
+						</li>
+					{/each}
+				</ul>
+			{:else if weatherQuery.trim().length >= 2}
+				<p class="mt-2 text-xs text-ink-soft">No matching places — try another spelling.</p>
 			{/if}
 		</div>
 	</section>

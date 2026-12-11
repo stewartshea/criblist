@@ -38,6 +38,7 @@
 	import TemplatesView from '$lib/components/TemplatesView.svelte';
 	import SearchView from '$lib/components/SearchView.svelte';
 	import CalendarView from '$lib/components/CalendarView.svelte';
+	import MyDayBriefing from '$lib/components/MyDayBriefing.svelte';
 	import SaveTemplateModal from '$lib/components/SaveTemplateModal.svelte';
 	import { SMART_VIEW_ICONS, type IconComponent } from '$lib/icons';
 	import { containerTitle, formatCost } from '$lib/format';
@@ -260,6 +261,11 @@
 			</select>
 		</div>
 	</header>
+	{#if smart === 'my_day'}
+		<div class="mb-4">
+			<MyDayBriefing />
+		</div>
+	{/if}
 	<ListView
 		tasks={smartList}
 		smartView={smart}
