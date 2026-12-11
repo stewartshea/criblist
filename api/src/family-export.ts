@@ -13,13 +13,15 @@ import { z } from 'zod';
 import type { SqliteFacade } from './db-core';
 import { NAMESPACE_HOUSEHOLD_ID } from './db-core';
 import {
-  OPTIONAL_TASK_FIELDS,
+  CUSTOM_FIELD_TYPES,
   columnShape,
   commentShape,
-  costToCents,
+  customFieldShape,
   listShape,
-  normalizeEnabledFields,
+  normalizeCustomFieldIds,
+  normalizeCustomFieldValues,
   projectShape,
+  slugifyFieldKey,
   subtaskShape,
   taskShape,
 } from './workspace-core';
@@ -36,7 +38,20 @@ const visibilitySchema = z.enum(['private', 'family']);
 const viewSchema = z.enum(['list', 'board']);
 const prioritySchema = z.enum(['low', 'normal', 'high', 'urgent']);
 const sortModeSchema = z.enum(['manual', 'label', 'due', 'priority', 'alpha']);
-const optionalFieldSchema = z.enum(OPTIONAL_TASK_FIELDS);
+const customFieldTypeSchema = z.enum(CUSTOM_FIELD_TYPES);
+const customFieldValueSchema = z.union([z.string(), z.number(), z.boolean(), z.null()]);
+
+const customFieldSchema = z.object({
+  id: z.number().int(),
+  key: z.string().min(1).optional(),
+  name: z.string().min(1),
+  fieldType: customFieldTypeSchema.default('text'),
+  visibility: visibilitySchema.default('family'),
+  ownerUserId: nullableString,
+  position: z.number().default(0),
+  createdAt: nullableString,
+  updatedAt: nullableString,
+});
 
 const memberSchema = z.object({
   id: z.number().int(),
@@ -58,7 +73,7 @@ const projectSchema = z.object({
   ownerUserId: nullableString,
   defaultView: viewSchema.default('board'),
   sortMode: sortModeSchema.default('manual'),
-  enabledFields: z.array(optionalFieldSchema).default([]),
+  customFieldIds: z.array(z.number().int()).default([]),
   sourceTemplateId: z.number().int().nullish(),
   archivedAt: nullableString,
   position: z.number().default(0),
@@ -76,7 +91,7 @@ const listSchema = z.object({
   ownerUserId: nullableString,
   defaultView: viewSchema.default('list'),
   sortMode: sortModeSchema.default('manual'),
-  enabledFields: z.array(optionalFieldSchema).default([]),
+  customFieldIds: z.array(z.number().int()).default([]),
   sourceTemplateId: z.number().int().nullish(),
   archivedAt: nullableString,
   position: z.number().default(0),
@@ -134,7 +149,7 @@ const taskSchema = z.object({
   dueDate: nullableString,
   recurrenceRule: nullableString,
   labels: z.array(z.string()).default([]),
-  cost: z.number().min(0).nullish(),
+  customFields: z.record(customFieldValueSchema).default({}),
   completed: z.boolean().default(false),
   completedAt: nullableString,
   completedByUserId: nullableString,
@@ -158,7 +173,7 @@ const templateSchema = z.object({
   sortMode: sortModeSchema.default('manual'),
   sourceBuiltinId: nullableString,
   position: z.number().default(0),
-  blueprint: templateBlueprintSchema.default({ columns: [], tasks: [], enabledFields: [] }),
+  blueprint: templateBlueprintSchema.default({ columns: [], tasks: [], customFields: [] }),
   createdAt: nullableString,
   updatedAt: nullableString,
 });
@@ -186,6 +201,7 @@ export const familyExportSchema = z.object({
     .partial()
     .optional(),
   members: z.array(memberSchema).default([]),
+  customFields: z.array(customFieldSchema).default([]),
   templates: z.array(templateSchema).default([]),
   projects: z.array(projectSchema).default([]),
   lists: z.array(listSchema).default([]),
@@ -205,6 +221,7 @@ export interface FamilyExport {
   family: { id: string; name: string | null; timezone: string | null };
   counts: {
     members: number;
+    customFields: number;
     templates: number;
     projects: number;
     lists: number;
@@ -215,6 +232,7 @@ export interface FamilyExport {
     calendarFeeds: number;
   };
   members: Array<Record<string, unknown>>;
+  customFields: Array<Record<string, unknown>>;
   templates: Array<Record<string, unknown>>;
   projects: Array<Record<string, unknown>>;
   lists: Array<Record<string, unknown>>;
@@ -261,13 +279,16 @@ export async function buildFamilyExport(
   const templateSql = options.includePrivate
     ? 'SELECT * FROM templates ORDER BY position, id'
     : "SELECT * FROM templates WHERE (visibility = 'family' OR owner_user_id = ?) ORDER BY position, id";
+  const customFieldSql = options.includePrivate
+    ? 'SELECT * FROM custom_fields ORDER BY position, id'
+    : "SELECT * FROM custom_fields WHERE (visibility = 'family' OR owner_user_id = ?) ORDER BY position, id";
   const args = options.includePrivate ? [] : [userId];
   const feedSql = options.includePrivate
     ? 'SELECT * FROM calendar_feeds ORDER BY id'
     : "SELECT * FROM calendar_feeds WHERE (share_mode IN ('busy_only', 'family') OR owner_user_id = ?) ORDER BY id";
   const feedArgs = options.includePrivate ? [] : [userId];
 
-  const [projectRes, listRes, taskRes, memberRes, templateRes, feedRes, householdRes] = await Promise.all([
+  const [projectRes, listRes, taskRes, memberRes, templateRes, customFieldRes, feedRes, householdRes] = await Promise.all([
     db.execute({ sql: projectSql, args }),
     db.execute({ sql: listSql, args }),
     db.execute({ sql: taskSql, args }),
@@ -277,6 +298,7 @@ export async function buildFamilyExport(
       args: [NAMESPACE_HOUSEHOLD_ID],
     }),
     db.execute({ sql: templateSql, args }),
+    db.execute({ sql: customFieldSql, args }),
     db.execute({ sql: feedSql, args: feedArgs }),
     db.execute({
       sql: 'SELECT timezone FROM households WHERE id = ? LIMIT 1',
@@ -284,8 +306,23 @@ export async function buildFamilyExport(
     }),
   ]);
 
-  const projects = projectRes.rows.map((r) => projectShape(r));
-  const lists = listRes.rows.map((r) => listShape(r));
+  const customFields = customFieldRes.rows.map((r) => customFieldShape(r));
+  const visibleCustomFieldIds = new Set(customFields.map((f) => f.id));
+
+  const projects = projectRes.rows.map((r) => {
+    const shaped = projectShape(r);
+    return {
+      ...shaped,
+      customFieldIds: shaped.customFieldIds.filter((id) => visibleCustomFieldIds.has(id)),
+    };
+  });
+  const lists = listRes.rows.map((r) => {
+    const shaped = listShape(r);
+    return {
+      ...shaped,
+      customFieldIds: shaped.customFieldIds.filter((id) => visibleCustomFieldIds.has(id)),
+    };
+  });
 
   const visibleListIds = new Set(lists.map((l) => l.id));
   const visibleProjectIds = new Set(projects.map((p) => p.id));
@@ -313,9 +350,14 @@ export async function buildFamilyExport(
     subtasksByTask.set(taskId, arr);
   }
 
-  const shapedTasks = taskRes.rows.map((r: any) =>
-    taskShape(r, subtasksByTask.get(Number(r.id)) ?? []),
-  );
+  const shapedTasks = taskRes.rows.map((r: any) => {
+    const shaped = taskShape(r, subtasksByTask.get(Number(r.id)) ?? []);
+    const filteredValues: Record<string, string | number | boolean | null> = {};
+    for (const [k, v] of Object.entries(shaped.customFields)) {
+      if (visibleCustomFieldIds.has(Number(k))) filteredValues[k] = v;
+    }
+    return { ...shaped, customFields: filteredValues };
+  });
 
   // Comments are scoped to the exported (visible) tasks: a comment has no
   // visibility of its own, so a non-owner export omits feedback on a task it
@@ -383,6 +425,7 @@ export async function buildFamilyExport(
     family: { id: options.familyId, name: options.familyName ?? null, timezone },
     counts: {
       members: members.length,
+      customFields: customFields.length,
       templates: templates.length,
       projects: projects.length,
       lists: lists.length,
@@ -393,6 +436,7 @@ export async function buildFamilyExport(
       calendarFeeds: calendarFeeds.length,
     },
     members,
+    customFields,
     templates,
     projects,
     lists,
@@ -405,6 +449,7 @@ export async function buildFamilyExport(
 
 export interface RestoreFamilyResult {
   members: number;
+  customFields: number;
   templates: number;
   projects: number;
   lists: number;
@@ -451,6 +496,7 @@ export async function restoreFamily(
     // Templates are parented by nobody, but lists/projects reference them, so
     // they must go after those children are gone.
     await tx.execute({ sql: 'DELETE FROM templates' });
+    await tx.execute({ sql: 'DELETE FROM custom_fields' });
     // Cached calendar occurrences are rebuilt by sync; tokens live in the
     // registry and are never exported. Feeds are re-inserted below.
     await tx.execute({ sql: 'DELETE FROM calendar_events' });
@@ -461,6 +507,7 @@ export async function restoreFamily(
     const listIds = new Set(payload.lists.map((l) => l.id));
     const columnIds = new Set(payload.columns.map((c) => c.id));
     const templateIds = new Set(payload.templates.map((t) => t.id));
+    const customFieldIds = new Set(payload.customFields.map((f) => f.id));
     const taskIds = new Set(payload.tasks.map((t) => t.id));
 
     // ── Household timezone ────────────────────────────────────────────────
@@ -492,6 +539,25 @@ export async function restoreFamily(
       });
     }
 
+    // ── Custom fields ─────────────────────────────────────────────────────
+    for (const f of payload.customFields) {
+      await tx.execute({
+        sql: `INSERT INTO custom_fields (id, key, name, field_type, visibility, owner_user_id, position, created_at, updated_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        args: [
+          f.id,
+          f.key ?? slugifyFieldKey(f.name),
+          f.name,
+          f.fieldType ?? 'text',
+          f.visibility,
+          f.ownerUserId ?? fallbackOwner,
+          f.position,
+          f.createdAt ?? now,
+          f.updatedAt ?? now,
+        ],
+      });
+    }
+
     // ── Templates ─────────────────────────────────────────────────────────
     // Inserted before projects/lists so their source_template_id references
     // resolve. Visibility/owner_user_id are re-applied exactly as given.
@@ -512,7 +578,7 @@ export async function restoreFamily(
           t.defaultView,
           t.sortMode ?? 'manual',
           t.sourceBuiltinId ?? null,
-          JSON.stringify(t.blueprint ?? { columns: [], tasks: [], enabledFields: [] }),
+          JSON.stringify(t.blueprint ?? { columns: [], tasks: [], customFields: [] }),
           t.position,
           t.createdAt ?? now,
           t.updatedAt ?? now,
@@ -523,8 +589,11 @@ export async function restoreFamily(
     // ── Projects ──────────────────────────────────────────────────────────
     for (const p of payload.projects) {
       const sourceTemplateId = idOrNull(p.sourceTemplateId);
+      const attached = normalizeCustomFieldIds(p.customFieldIds ?? []).filter((id) =>
+        customFieldIds.has(id),
+      );
       await tx.execute({
-        sql: `INSERT INTO projects (id, title, description, icon, color, visibility, owner_user_id, default_view, sort_mode, enabled_fields_json, source_template_id, archived_at, position, created_at, updated_at)
+        sql: `INSERT INTO projects (id, title, description, icon, color, visibility, owner_user_id, default_view, sort_mode, custom_field_ids_json, source_template_id, archived_at, position, created_at, updated_at)
               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         args: [
           p.id,
@@ -536,7 +605,7 @@ export async function restoreFamily(
           p.ownerUserId ?? fallbackOwner,
           p.defaultView,
           p.sortMode ?? 'manual',
-          JSON.stringify(normalizeEnabledFields(p.enabledFields ?? [])),
+          JSON.stringify(attached),
           sourceTemplateId !== null && templateIds.has(sourceTemplateId) ? sourceTemplateId : null,
           p.archivedAt ?? null,
           p.position,
@@ -550,8 +619,11 @@ export async function restoreFamily(
     for (const l of payload.lists) {
       const projectId = idOrNull(l.projectId);
       const sourceTemplateId = idOrNull(l.sourceTemplateId);
+      const attached = normalizeCustomFieldIds(l.customFieldIds ?? []).filter((id) =>
+        customFieldIds.has(id),
+      );
       await tx.execute({
-        sql: `INSERT INTO lists (id, project_id, title, icon, color, visibility, owner_user_id, default_view, sort_mode, enabled_fields_json, source_template_id, archived_at, position, created_at, updated_at)
+        sql: `INSERT INTO lists (id, project_id, title, icon, color, visibility, owner_user_id, default_view, sort_mode, custom_field_ids_json, source_template_id, archived_at, position, created_at, updated_at)
               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         args: [
           l.id,
@@ -563,7 +635,7 @@ export async function restoreFamily(
           l.ownerUserId ?? fallbackOwner,
           l.defaultView,
           l.sortMode ?? 'manual',
-          JSON.stringify(normalizeEnabledFields(l.enabledFields ?? [])),
+          JSON.stringify(attached),
           sourceTemplateId !== null && templateIds.has(sourceTemplateId) ? sourceTemplateId : null,
           l.archivedAt ?? null,
           l.position,
@@ -601,8 +673,12 @@ export async function restoreFamily(
       const projectId = idOrNull(t.projectId);
       const columnId = idOrNull(t.columnId);
       const completed = t.completed ? 1 : 0;
+      const cleanedFields: Record<string, string | number | boolean | null> = {};
+      for (const [k, v] of Object.entries(normalizeCustomFieldValues(t.customFields ?? {}))) {
+        if (customFieldIds.has(Number(k))) cleanedFields[k] = v;
+      }
       await tx.execute({
-        sql: `INSERT INTO tasks (id, list_id, project_id, column_id, title, notes, visibility, owner_user_id, assigned_to_user_id, priority, starred, my_day_date, due_date, recurrence_rule, labels_json, cost_cents, completed, completed_at, completed_by_user_id, position, created_at, updated_at)
+        sql: `INSERT INTO tasks (id, list_id, project_id, column_id, title, notes, visibility, owner_user_id, assigned_to_user_id, priority, starred, my_day_date, due_date, recurrence_rule, labels_json, custom_fields_json, completed, completed_at, completed_by_user_id, position, created_at, updated_at)
               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         args: [
           t.id,
@@ -620,7 +696,7 @@ export async function restoreFamily(
           t.dueDate ?? null,
           t.recurrenceRule ?? null,
           JSON.stringify(t.labels ?? []),
-          costToCents(t.cost ?? null),
+          JSON.stringify(cleanedFields),
           completed,
           completed ? (t.completedAt ?? now) : null,
           completed ? (t.completedByUserId ?? t.ownerUserId ?? fallbackOwner) : null,
@@ -690,6 +766,7 @@ export async function restoreFamily(
 
     return {
       members: payload.members.length,
+      customFields: payload.customFields.length,
       templates: payload.templates.length,
       projects: payload.projects.length,
       lists: payload.lists.length,

@@ -23,6 +23,7 @@
 		columnsFor,
 		containerActions,
 		containerById,
+		customFieldsForContainer,
 		smartTasks,
 		tasksForContainer
 	} from '$lib/stores/app';
@@ -42,8 +43,7 @@
 	import { containerTitle, formatCost } from '$lib/format';
 	import { SORT_MODE_OPTIONS } from '$lib/sort';
 	import {
-		OPTIONAL_FIELD_OPTIONS,
-		type OptionalTaskField,
+		CUSTOM_FIELD_TYPE_LABEL,
 		type SmartView,
 		type SortMode,
 		type TemplateRecord,
@@ -75,20 +75,33 @@
 	$: containerTasks = container ? tasksForContainer($appStore, container) : [];
 	$: openCount = containerTasks.filter((t) => !t.completed).length;
 
-	// Inline budget rollup for the header, shown only when Cost is enabled on the container.
-	$: costEnabled = (container?.enabledFields ?? []).includes('cost');
-	$: boardRollup = container && costEnabled ? columnRollup(containerTasks, columnsFor(container)) : '';
+	// Inline currency rollup for the header, shown when the container attaches a currency custom field.
+	$: attachedCustomFields = customFieldsForContainer($appStore, container);
+	$: primaryCurrencyField = attachedCustomFields.find((f) => f.fieldType === 'currency') ?? null;
+	$: boardRollup =
+		container && primaryCurrencyField
+			? columnRollup(containerTasks, columnsFor(container), String(primaryCurrencyField.id))
+			: '';
 
-	function columnRollup(items: typeof containerTasks, columns: ReturnType<typeof columnsFor>): string {
+	function columnRollup(
+		items: typeof containerTasks,
+		columns: ReturnType<typeof columnsFor>,
+		fieldIdKey: string
+	): string {
 		const fallback = columns[0]?.id ?? null;
 		const validIds = new Set(columns.map((c) => c.id));
 		const bucketFor = (t: (typeof containerTasks)[number]) =>
 			t.columnId !== null && validIds.has(t.columnId) ? t.columnId : fallback;
 		const parts: string[] = [];
 		for (const col of columns) {
-			const priced = items.filter((t) => bucketFor(t) === col.id && typeof t.cost === 'number');
+			const priced = items.filter(
+				(t) => bucketFor(t) === col.id && typeof t.customFields?.[fieldIdKey] === 'number'
+			);
 			if (priced.length === 0) continue;
-			const totalCents = priced.reduce((sum, t) => sum + Math.round((t.cost as number) * 100), 0);
+			const totalCents = priced.reduce(
+				(sum, t) => sum + Math.round((t.customFields?.[fieldIdKey] as number) * 100),
+				0
+			);
 			parts.push(`${col.title} ${formatCost(totalCents / 100)}`);
 		}
 		return parts.join(' · ');
@@ -136,10 +149,21 @@
 	let editOpen = false;
 	let editTitle = '';
 	let editVisibility: Visibility = 'private';
-	let editEnabledFields: OptionalTaskField[] = [];
+	let editCustomFieldIds: number[] = [];
 	let saveOpen = false;
 	let saveMode: 'save' | 'update' = 'save';
 	let saveTemplate: TemplateRecord | null = null;
+
+	// A family container can only attach family-shared custom fields.
+	$: editCompatibleFields = $appStore.customFields.filter(
+		(f) => editVisibility === 'private' || f.visibility === 'family'
+	);
+	$: {
+		const valid = new Set(editCompatibleFields.map((f) => f.id));
+		if (editCustomFieldIds.some((id) => !valid.has(id))) {
+			editCustomFieldIds = editCustomFieldIds.filter((id) => valid.has(id));
+		}
+	}
 
 	// Lazily warm the template catalog so a linked container can resolve its
 	// template for the "Update … template" menu item (idempotent once loaded).
@@ -151,17 +175,17 @@
 	function setEditVisibility(v: string) {
 		editVisibility = v as Visibility;
 	}
-	function toggleEditField(field: OptionalTaskField) {
-		editEnabledFields = editEnabledFields.includes(field)
-			? editEnabledFields.filter((f) => f !== field)
-			: [...editEnabledFields, field];
+	function toggleEditField(fieldId: number) {
+		editCustomFieldIds = editCustomFieldIds.includes(fieldId)
+			? editCustomFieldIds.filter((id) => id !== fieldId)
+			: [...editCustomFieldIds, fieldId];
 	}
 
 	function openEdit() {
 		if (!container) return;
 		editTitle = container.title;
 		editVisibility = container.visibility;
-		editEnabledFields = [...(container.enabledFields ?? [])];
+		editCustomFieldIds = [...(container.customFieldIds ?? [])];
 		menuOpen = false;
 		editOpen = true;
 	}
@@ -184,7 +208,7 @@
 		await containerActions.update(container.kind, container.id, {
 			title: editTitle.trim() || container.title,
 			visibility: editVisibility,
-			enabledFields: editEnabledFields
+			customFieldIds: editCustomFieldIds
 		});
 		editOpen = false;
 	}
@@ -418,33 +442,43 @@
 		</div>
 		<div>
 			<div class="mb-1.5 flex items-center justify-between gap-2">
-				<p class="text-xs font-bold uppercase tracking-wide text-ink-soft">Optional task fields</p>
+				<p class="text-xs font-bold uppercase tracking-wide text-ink-soft">Custom fields</p>
 				<a
-					href="/settings#optional-fields"
+					href="/settings#custom-fields"
 					class="text-xs font-semibold text-link hover:underline"
 					on:click={() => (editOpen = false)}
 				>
-					Manage in Settings
+					Create in Settings
 				</a>
 			</div>
-			<div class="space-y-1.5">
-				{#each OPTIONAL_FIELD_OPTIONS as opt (opt.id)}
-					<label
-						class="flex min-h-[44px] cursor-pointer items-start gap-3 rounded-xl border border-line-soft bg-surface px-3 py-2.5 hover:border-line"
-					>
-						<input
-							type="checkbox"
-							class="mt-0.5 h-4 w-4 rounded border-line text-primary focus:ring-accent"
-							checked={editEnabledFields.includes(opt.id)}
-							on:change={() => toggleEditField(opt.id)}
-						/>
-						<span class="min-w-0 flex-1">
-							<span class="block text-sm font-semibold text-ink">{opt.label}</span>
-							<span class="block text-xs text-ink-soft">{opt.description}</span>
-						</span>
-					</label>
-				{/each}
-			</div>
+			{#if editCompatibleFields.length > 0}
+				<div class="space-y-1.5">
+					{#each editCompatibleFields as cf (cf.id)}
+						<label
+							class="flex min-h-[44px] cursor-pointer items-center gap-3 rounded-xl border border-line-soft bg-surface px-3 py-2 hover:border-line"
+						>
+							<input
+								type="checkbox"
+								class="h-4 w-4 shrink-0 rounded border-line text-primary focus:ring-accent"
+								checked={editCustomFieldIds.includes(cf.id)}
+								on:change={() => toggleEditField(cf.id)}
+							/>
+							<span class="min-w-0 flex-1 truncate text-sm font-semibold text-ink">{cf.name}</span>
+							<span class="rounded-full bg-surface2 px-2 py-0.5 text-[11px] font-semibold text-ink-soft">
+								{CUSTOM_FIELD_TYPE_LABEL[cf.fieldType]}
+							</span>
+						</label>
+					{/each}
+				</div>
+			{:else}
+				<p class="rounded-xl border border-dashed border-line-soft px-3 py-2.5 text-xs text-ink-soft">
+					No custom fields yet. Create fields like Cost, Store, or Size in
+					<a href="/settings#custom-fields" class="font-semibold text-link hover:underline" on:click={() => (editOpen = false)}>
+						Settings
+					</a>
+					and add them here.
+				</p>
+			{/if}
 		</div>
 		<div class="flex justify-end gap-2">
 			<button type="button" class="h-11 rounded-xl px-4 text-sm font-semibold text-ink-soft hover:text-ink" on:click={() => (editOpen = false)}>

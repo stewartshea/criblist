@@ -16,24 +16,29 @@ import { ensureRegistry } from '../namespaces';
 import { isPlatformAdmin } from '../authz';
 import type { AuthEnv } from '../auth';
 import {
+  CUSTOM_FIELD_TYPES,
   DEFAULT_LIST_COLUMNS,
   DEFAULT_PROJECT_COLUMNS,
-  OPTIONAL_TASK_FIELDS,
+  coerceCustomFieldValue,
   columnShape,
   commentShape,
-  costToCents,
   createList,
   createProject,
   createSubtask,
   createTask,
+  customFieldShape,
   isCompletionColumn,
   isRejectedColumn,
   isoNow,
   listShape,
-  normalizeEnabledFields,
+  normalizeCustomFieldIds,
+  normalizeCustomFieldValues,
   projectShape,
+  slugifyFieldKey,
   subtaskShape,
   taskShape,
+  type CustomFieldType,
+  type CustomFieldValues,
 } from '../workspace-core';
 import {
   getTrashRetentionDays,
@@ -73,7 +78,9 @@ const ACTIVITY_ENTITY_TYPES = new Set<ActivityEntityType>([
 ]);
 const SORT_MODE = z.enum(['manual', 'label', 'due', 'priority', 'alpha']);
 const COLUMN_ROLE = z.enum(['default', 'done', 'rejected']);
-const OPTIONAL_FIELD = z.enum(OPTIONAL_TASK_FIELDS);
+const CUSTOM_FIELD_TYPE = z.enum(CUSTOM_FIELD_TYPES);
+const customFieldValueSchema = z.union([z.string(), z.number(), z.boolean(), z.null()]);
+const customFieldValuesSchema = z.record(customFieldValueSchema);
 
 const columnInputSchema = z.object({
   title: z.string().min(1),
@@ -122,10 +129,112 @@ async function subtasksFor(db: SqliteFacade, taskId: number): Promise<unknown[]>
   return res.rows.map((r) => subtaskShape(r));
 }
 
-async function fullTask(db: SqliteFacade, id: number): Promise<any | null> {
+async function fullTask(db: SqliteFacade, id: number, visibleFieldIds?: Set<number>): Promise<any | null> {
   const row = await loadTask(db, id);
   if (!row) return null;
-  return taskShape(row, await subtasksFor(db, id));
+  const shaped = taskShape(row, await subtasksFor(db, id));
+  if (visibleFieldIds) {
+    shaped.customFields = filterCustomFieldValues(shaped.customFields, visibleFieldIds);
+  }
+  return shaped;
+}
+
+/** Load every custom field definition visible to `userId`. */
+async function loadVisibleCustomFields(db: SqliteFacade, userId: string) {
+  const res = await db.execute({
+    sql: `SELECT * FROM custom_fields
+          WHERE (visibility = 'family' OR owner_user_id = ?)
+          ORDER BY position, id`,
+    args: [userId],
+  });
+  return res.rows.map((r) => customFieldShape(r));
+}
+
+function filterCustomFieldValues(values: CustomFieldValues, visibleFieldIds: Set<number>): CustomFieldValues {
+  const out: CustomFieldValues = {};
+  for (const [k, v] of Object.entries(values)) {
+    const id = Number(k);
+    if (Number.isInteger(id) && visibleFieldIds.has(id)) out[k] = v;
+  }
+  return out;
+}
+
+/**
+ * Validate `customFieldIds` being attached to a container: every id must refer
+ * to a visible custom field, and a `family` container may not attach a
+ * `private` custom field (which would be invisible to other household members).
+ */
+async function validateContainerCustomFields(
+  db: SqliteFacade,
+  userId: string,
+  containerVisibility: 'private' | 'family',
+  rawIds: number[],
+): Promise<{ ok: true; ids: number[] } | { ok: false; error: string }> {
+  const ids = normalizeCustomFieldIds(rawIds);
+  if (ids.length === 0) return { ok: true, ids: [] };
+  const fields = await loadVisibleCustomFields(db, userId);
+  const byId = new Map(fields.map((f) => [f.id, f]));
+  for (const id of ids) {
+    const field = byId.get(id);
+    if (!field) return { ok: false, error: `Custom field ${id} was not found.` };
+    if (containerVisibility === 'family' && field.visibility === 'private') {
+      return {
+        ok: false,
+        error: `Custom field “${field.name}” is private and cannot be attached to a family-shared list or project.`,
+      };
+    }
+  }
+  return { ok: true, ids };
+}
+
+/**
+ * Validate and normalize a task's `customFields` patch against visible custom
+ * field definitions. Accepts keys as stringified field IDs (`"1"`) OR field
+ * `key` slugs (`"cost"`), storing canonical stringified IDs. Passing `null` or
+ * `""` clears that field key.
+ */
+async function resolveTaskCustomFields(
+  db: SqliteFacade,
+  userId: string,
+  base: CustomFieldValues,
+  patch: Record<string, string | number | boolean | null>,
+): Promise<{ ok: true; values: CustomFieldValues; visibleIds: Set<number> } | { ok: false; error: string }> {
+  const fields = await loadVisibleCustomFields(db, userId);
+  const byId = new Map(fields.map((f) => [String(f.id), f]));
+  const byKey = new Map(fields.map((f) => [f.key.toLowerCase(), f]));
+  const visibleIds = new Set(fields.map((f) => f.id));
+  const next: CustomFieldValues = { ...base };
+
+  for (const [rawKey, rawValue] of Object.entries(patch)) {
+    const field = byId.get(rawKey) ?? byKey.get(rawKey.trim().toLowerCase());
+    if (!field) {
+      return { ok: false, error: `Custom field “${rawKey}” was not found.` };
+    }
+    const coerced = coerceCustomFieldValue(field.fieldType, rawValue);
+    if (!coerced.ok) {
+      return { ok: false, error: `${field.name}: ${coerced.error}` };
+    }
+    const idKey = String(field.id);
+    if (coerced.value === null) {
+      delete next[idKey];
+    } else {
+      next[idKey] = coerced.value;
+    }
+  }
+  return { ok: true, values: next, visibleIds };
+}
+
+/** Choose a unique slug key in `custom_fields` for a newly created field. */
+async function uniqueCustomFieldKey(db: SqliteFacade, name: string): Promise<string> {
+  const base = slugifyFieldKey(name);
+  const existing = await db.execute({ sql: 'SELECT key FROM custom_fields', args: [] });
+  const used = new Set(existing.rows.map((r: any) => String(r.key).toLowerCase()));
+  if (!used.has(base)) return base;
+  for (let i = 2; i < 1000; i += 1) {
+    const candidate = `${base}_${i}`;
+    if (!used.has(candidate)) return candidate;
+  }
+  return `${base}_${Date.now()}`;
 }
 
 /** Resolve the column a task should move to when it is marked Done. */
@@ -308,23 +417,38 @@ workspaceRoutes.get('/bootstrap', async (c) => {
     commentsByTask.set(taskId, arr);
   }
 
+  // Custom fields visible to this caller; private custom fields and their
+  // values never leak on shared containers or tasks.
+  const customFields = await loadVisibleCustomFields(db, userId);
+  const visibleCustomFieldIds = new Set(customFields.map((f) => f.id));
+
   const tasks = taskRes.rows.map((r: any) => {
     const comments = commentsByTask.get(Number(r.id)) ?? [];
+    const shaped = taskShape(r, subtasksByTask.get(Number(r.id)) ?? []);
     return {
-      ...taskShape(r, subtasksByTask.get(Number(r.id)) ?? []),
+      ...shaped,
+      customFields: filterCustomFieldValues(shaped.customFields, visibleCustomFieldIds),
       commentCount: comments.length,
       latestComment: comments.length > 0 ? comments[comments.length - 1] : null,
     };
   });
 
-  const projects = projectRes.rows.map((r: any) => ({
-    ...projectShape(r),
-    columns: columnsByProject.get(Number(r.id)) ?? [],
-  }));
-  const lists = listRes.rows.map((r: any) => ({
-    ...listShape(r),
-    columns: columnsByList.get(Number(r.id)) ?? [],
-  }));
+  const projects = projectRes.rows.map((r: any) => {
+    const shaped = projectShape(r);
+    return {
+      ...shaped,
+      customFieldIds: shaped.customFieldIds.filter((id) => visibleCustomFieldIds.has(id)),
+      columns: columnsByProject.get(Number(r.id)) ?? [],
+    };
+  });
+  const lists = listRes.rows.map((r: any) => {
+    const shaped = listShape(r);
+    return {
+      ...shaped,
+      customFieldIds: shaped.customFieldIds.filter((id) => visibleCustomFieldIds.has(id)),
+      columns: columnsByList.get(Number(r.id)) ?? [],
+    };
+  });
 
   // Smart-list counts, derived from the visible task set.
   const today = isoNow().slice(0, 10);
@@ -346,6 +470,7 @@ workspaceRoutes.get('/bootstrap', async (c) => {
       ? { id: fam.family_id, name: fam.name, code: fam.family_code, role, trashRetentionDays, trashCount, templateCount, timezone }
       : { id: familyId, role, trashRetentionDays, trashCount, templateCount, timezone },
     members,
+    customFields,
     projects,
     lists,
     columns,
@@ -458,7 +583,7 @@ workspaceRoutes.post(
       visibility: VISIBILITY.optional(),
       defaultView: VIEW.optional(),
       sortMode: SORT_MODE.optional(),
-      enabledFields: z.array(OPTIONAL_FIELD).optional(),
+      customFieldIds: z.array(z.number().int().positive()).optional(),
       position: z.number().int().optional(),
       columns: z.array(columnInputSchema).nullish(),
     }),
@@ -467,15 +592,22 @@ workspaceRoutes.post(
     const db = c.get('db');
     const userId = c.get('userId');
     const body = c.req.valid('json');
+    const visibility = body.visibility ?? 'family';
+    let customFieldIds: number[] = [];
+    if (body.customFieldIds !== undefined) {
+      const check = await validateContainerCustomFields(db, userId, visibility, body.customFieldIds);
+      if (!check.ok) return c.json({ error: check.error }, 400);
+      customFieldIds = check.ids;
+    }
     const id = await createProject(db, {
       title: body.title,
       description: body.description ?? null,
       icon: body.icon ?? null,
       color: body.color ?? null,
-      visibility: body.visibility ?? 'family',
+      visibility,
       defaultView: body.defaultView ?? 'board',
       sortMode: body.sortMode ?? 'manual',
-      enabledFields: body.enabledFields,
+      customFieldIds,
       ownerUserId: userId,
       position: body.position ?? 0,
       columns: body.columns ?? null,
@@ -511,7 +643,7 @@ workspaceRoutes.patch(
       visibility: VISIBILITY.optional(),
       defaultView: VIEW.optional(),
       sortMode: SORT_MODE.optional(),
-      enabledFields: z.array(OPTIONAL_FIELD).optional(),
+      customFieldIds: z.array(z.number().int().positive()).optional(),
       archived: z.boolean().optional(),
       position: z.number().int().optional(),
     }),
@@ -526,6 +658,22 @@ workspaceRoutes.patch(
     if (!visible(project.visibility, project.owner_user_id, userId)) return c.json({ error: 'Project not found' }, 404);
 
     const body = c.req.valid('json');
+    const targetVisibility = body.visibility ?? (project.visibility as 'private' | 'family');
+    let validatedFieldIds: number[] | undefined;
+    if (body.customFieldIds !== undefined) {
+      const check = await validateContainerCustomFields(db, userId, targetVisibility, body.customFieldIds);
+      if (!check.ok) return c.json({ error: check.error }, 400);
+      validatedFieldIds = check.ids;
+    } else if (body.visibility === 'family' && project.visibility === 'private') {
+      // Flipping a private project to family drops any private custom fields attached to it.
+      const current = projectShape(project).customFieldIds;
+      if (current.length > 0) {
+        const fields = await loadVisibleCustomFields(db, userId);
+        const familyFieldIds = new Set(fields.filter((f) => f.visibility === 'family').map((f) => f.id));
+        validatedFieldIds = current.filter((fid) => familyFieldIds.has(fid));
+      }
+    }
+
     const sets: string[] = [];
     const args: unknown[] = [];
     const set = (col: string, value: unknown) => {
@@ -539,8 +687,8 @@ workspaceRoutes.patch(
     if (body.visibility !== undefined) set('visibility', body.visibility);
     if (body.defaultView !== undefined) set('default_view', body.defaultView);
     if (body.sortMode !== undefined) set('sort_mode', body.sortMode);
-    if (body.enabledFields !== undefined) {
-      set('enabled_fields_json', JSON.stringify(normalizeEnabledFields(body.enabledFields)));
+    if (validatedFieldIds !== undefined) {
+      set('custom_field_ids_json', JSON.stringify(validatedFieldIds));
     }
     if (body.position !== undefined) set('position', body.position);
     if (body.archived !== undefined) set('archived_at', body.archived ? isoNow() : null);
@@ -612,7 +760,7 @@ workspaceRoutes.post(
       visibility: VISIBILITY.optional(),
       defaultView: VIEW.optional(),
       sortMode: SORT_MODE.optional(),
-      enabledFields: z.array(OPTIONAL_FIELD).optional(),
+      customFieldIds: z.array(z.number().int().positive()).optional(),
       position: z.number().int().optional(),
       columns: z.array(columnInputSchema).nullish(),
     }),
@@ -633,15 +781,23 @@ workspaceRoutes.post(
       inheritedVisibility = project.visibility as 'private' | 'family';
     }
 
+    const visibility = (body.visibility ?? inheritedVisibility ?? 'family') as 'private' | 'family';
+    let customFieldIds: number[] = [];
+    if (body.customFieldIds !== undefined) {
+      const check = await validateContainerCustomFields(db, userId, visibility, body.customFieldIds);
+      if (!check.ok) return c.json({ error: check.error }, 400);
+      customFieldIds = check.ids;
+    }
+
     const id = await createList(db, {
       title: body.title,
       projectId,
       icon: body.icon ?? null,
       color: body.color ?? null,
-      visibility: body.visibility ?? inheritedVisibility ?? 'family',
+      visibility,
       defaultView: body.defaultView ?? 'list',
       sortMode: body.sortMode ?? 'manual',
-      enabledFields: body.enabledFields,
+      customFieldIds,
       ownerUserId: userId,
       position: body.position ?? 0,
       columns: body.columns ?? null,
@@ -673,7 +829,7 @@ workspaceRoutes.patch(
       visibility: VISIBILITY.optional(),
       defaultView: VIEW.optional(),
       sortMode: SORT_MODE.optional(),
-      enabledFields: z.array(OPTIONAL_FIELD).optional(),
+      customFieldIds: z.array(z.number().int().positive()).optional(),
       projectId: z.number().int().nullish(),
       archived: z.boolean().optional(),
       position: z.number().int().optional(),
@@ -689,6 +845,21 @@ workspaceRoutes.patch(
     if (!visible(list.visibility, list.owner_user_id, userId)) return c.json({ error: 'List not found' }, 404);
 
     const body = c.req.valid('json');
+    const targetVisibility = body.visibility ?? (list.visibility as 'private' | 'family');
+    let validatedFieldIds: number[] | undefined;
+    if (body.customFieldIds !== undefined) {
+      const check = await validateContainerCustomFields(db, userId, targetVisibility, body.customFieldIds);
+      if (!check.ok) return c.json({ error: check.error }, 400);
+      validatedFieldIds = check.ids;
+    } else if (body.visibility === 'family' && list.visibility === 'private') {
+      const current = listShape(list).customFieldIds;
+      if (current.length > 0) {
+        const fields = await loadVisibleCustomFields(db, userId);
+        const familyFieldIds = new Set(fields.filter((f) => f.visibility === 'family').map((f) => f.id));
+        validatedFieldIds = current.filter((fid) => familyFieldIds.has(fid));
+      }
+    }
+
     const sets: string[] = [];
     const args: unknown[] = [];
     const set = (col: string, value: unknown) => {
@@ -701,8 +872,8 @@ workspaceRoutes.patch(
     if (body.visibility !== undefined) set('visibility', body.visibility);
     if (body.defaultView !== undefined) set('default_view', body.defaultView);
     if (body.sortMode !== undefined) set('sort_mode', body.sortMode);
-    if (body.enabledFields !== undefined) {
-      set('enabled_fields_json', JSON.stringify(normalizeEnabledFields(body.enabledFields)));
+    if (validatedFieldIds !== undefined) {
+      set('custom_field_ids_json', JSON.stringify(validatedFieldIds));
     }
     if (body.projectId !== undefined) set('project_id', body.projectId ?? null);
     if (body.position !== undefined) set('position', body.position);
@@ -930,7 +1101,7 @@ workspaceRoutes.post(
       dueDate: z.string().nullish(),
       recurrenceRule: z.string().nullish(),
       labels: z.array(z.string()).optional(),
-      cost: z.number().min(0).max(1_000_000).nullish(),
+      customFields: customFieldValuesSchema.optional(),
       position: z.number().int().optional(),
     }),
   ),
@@ -943,6 +1114,15 @@ workspaceRoutes.post(
 
     const parent = await resolveTaskParent(db, userId, listId, projectId);
     if (!parent.ok) return c.json({ error: 'List or project not found' }, 404);
+
+    let customFields: CustomFieldValues = {};
+    let visibleFieldIds: Set<number> | undefined;
+    if (body.customFields && Object.keys(body.customFields).length > 0) {
+      const resolved = await resolveTaskCustomFields(db, userId, {}, body.customFields);
+      if (!resolved.ok) return c.json({ error: resolved.error }, 400);
+      customFields = resolved.values;
+      visibleFieldIds = resolved.visibleIds;
+    }
 
     const id = await createTask(db, {
       title: body.title,
@@ -959,7 +1139,7 @@ workspaceRoutes.post(
       dueDate: body.dueDate ?? null,
       recurrenceRule: body.recurrenceRule ?? null,
       labels: body.labels ?? [],
-      cost: body.cost ?? null,
+      customFields,
       position: body.position ?? 0,
     });
     await recordActivity(db, {
@@ -972,7 +1152,7 @@ workspaceRoutes.post(
       ownerUserId: userId,
       metadata: { title: body.title, listId, projectId: parent.projectId },
     });
-    return c.json({ task: await fullTask(db, id) }, 201);
+    return c.json({ task: await fullTask(db, id, visibleFieldIds) }, 201);
   },
 );
 
@@ -991,7 +1171,7 @@ workspaceRoutes.patch(
       dueDate: z.string().nullish(),
       recurrenceRule: z.string().nullish(),
       labels: z.array(z.string()).optional(),
-      cost: z.number().min(0).max(1_000_000).nullish(),
+      customFields: customFieldValuesSchema.optional(),
       completed: z.boolean().optional(),
       position: z.number().int().optional(),
       listId: z.number().int().nullish(),
@@ -1015,6 +1195,15 @@ workspaceRoutes.patch(
       args.push(value);
     };
 
+    let visibleFieldIds: Set<number> | undefined;
+    if (body.customFields !== undefined) {
+      const current = taskShape(task).customFields;
+      const resolved = await resolveTaskCustomFields(db, userId, current, body.customFields);
+      if (!resolved.ok) return c.json({ error: resolved.error }, 400);
+      set('custom_fields_json', JSON.stringify(resolved.values));
+      visibleFieldIds = resolved.visibleIds;
+    }
+
     if (body.title !== undefined) set('title', body.title);
     if (body.notes !== undefined) set('notes', body.notes ?? null);
     if (body.visibility !== undefined) set('visibility', body.visibility);
@@ -1025,7 +1214,6 @@ workspaceRoutes.patch(
     if (body.dueDate !== undefined) set('due_date', body.dueDate ?? null);
     if (body.recurrenceRule !== undefined) set('recurrence_rule', body.recurrenceRule ?? null);
     if (body.labels !== undefined) set('labels_json', JSON.stringify(body.labels));
-    if (body.cost !== undefined) set('cost_cents', costToCents(body.cost ?? null));
     if (body.position !== undefined) set('position', body.position);
 
     if (body.listId !== undefined) {
@@ -1152,7 +1340,7 @@ workspaceRoutes.patch(
       });
     }
 
-    return c.json({ task: await fullTask(db, id) });
+    return c.json({ task: await fullTask(db, id, visibleFieldIds) });
   },
 );
 
@@ -1390,6 +1578,172 @@ workspaceRoutes.delete('/comments/:commentId{[0-9]+}', async (c) => {
     metadata: { title: task.title },
   });
   return c.json({ message: 'Comment deleted' });
+});
+
+// ---------------------------------------------------------------------------
+// Custom fields — household & personal definitions created in Settings
+// ---------------------------------------------------------------------------
+workspaceRoutes.get('/custom-fields', async (c) => {
+  const db = c.get('db');
+  const userId = c.get('userId');
+  const customFields = await loadVisibleCustomFields(db, userId);
+  return c.json({ customFields });
+});
+
+workspaceRoutes.post(
+  '/custom-fields',
+  zValidator(
+    'json',
+    z.object({
+      name: z.string().trim().min(1).max(60),
+      fieldType: CUSTOM_FIELD_TYPE.default('text'),
+      visibility: VISIBILITY.optional(),
+      position: z.number().int().optional(),
+    }),
+  ),
+  async (c) => {
+    const db = c.get('db');
+    const userId = c.get('userId');
+    const body = c.req.valid('json');
+    const visibility = body.visibility ?? 'family';
+    const key = await uniqueCustomFieldKey(db, body.name);
+    const now = isoNow();
+    const res = await db.execute({
+      sql: `INSERT INTO custom_fields (key, name, field_type, visibility, owner_user_id, position, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      args: [key, body.name, body.fieldType, visibility, userId, body.position ?? 0, now, now],
+    });
+    const fresh = await db.execute({ sql: 'SELECT * FROM custom_fields WHERE id = ?', args: [res.lastInsertRowid] });
+    const field = customFieldShape(fresh.rows[0]);
+    await recordActivity(db, {
+      actorUserId: userId,
+      action: 'custom_field.created',
+      entityType: 'household',
+      entityId: field.id,
+      summary: `created the custom field “${field.name}”`,
+      visibility,
+      ownerUserId: userId,
+      metadata: { name: field.name, fieldType: field.fieldType, key: field.key },
+    });
+    return c.json({ customField: field }, 201);
+  },
+);
+
+workspaceRoutes.patch(
+  '/custom-fields/:id{[0-9]+}',
+  zValidator(
+    'json',
+    z.object({
+      name: z.string().trim().min(1).max(60).optional(),
+      fieldType: CUSTOM_FIELD_TYPE.optional(),
+      visibility: VISIBILITY.optional(),
+      position: z.number().int().optional(),
+    }),
+  ),
+  async (c) => {
+    const db = c.get('db');
+    const userId = c.get('userId');
+    const id = Number(c.req.param('id'));
+    const res = await db.execute({ sql: 'SELECT * FROM custom_fields WHERE id = ? LIMIT 1', args: [id] });
+    const existing = res.rows[0] as any;
+    if (!existing || !visible(existing.visibility, existing.owner_user_id, userId)) {
+      return c.json({ error: 'Custom field not found' }, 404);
+    }
+
+    const body = c.req.valid('json');
+    if (body.visibility !== undefined && body.visibility !== existing.visibility && existing.owner_user_id !== userId) {
+      return c.json({ error: 'Only the owner can change visibility of a custom field' }, 403);
+    }
+
+    const sets: string[] = [];
+    const args: unknown[] = [];
+    const set = (col: string, value: unknown) => {
+      sets.push(`${col} = ?`);
+      args.push(value);
+    };
+    if (body.name !== undefined) set('name', body.name);
+    if (body.fieldType !== undefined) set('field_type', body.fieldType);
+    if (body.visibility !== undefined) set('visibility', body.visibility);
+    if (body.position !== undefined) set('position', body.position);
+    set('updated_at', isoNow());
+    args.push(id);
+
+    await db.transaction(async (tx) => {
+      await tx.execute({ sql: `UPDATE custom_fields SET ${sets.join(', ')} WHERE id = ?`, args });
+      // If a field flips from family -> private, detach it from family-shared containers.
+      if (body.visibility === 'private' && existing.visibility === 'family') {
+        for (const table of ['projects', 'lists'] as const) {
+          const rows = await tx.execute({
+            sql: `SELECT id, custom_field_ids_json FROM ${table} WHERE visibility = 'family'`,
+            args: [],
+          });
+          for (const row of rows.rows as any[]) {
+            const ids = normalizeCustomFieldIds(JSON.parse(String(row.custom_field_ids_json || '[]')));
+            if (!ids.includes(id)) continue;
+            await tx.execute({
+              sql: `UPDATE ${table} SET custom_field_ids_json = ? WHERE id = ?`,
+              args: [JSON.stringify(ids.filter((x) => x !== id)), Number(row.id)],
+            });
+          }
+        }
+      }
+    });
+
+    const fresh = await db.execute({ sql: 'SELECT * FROM custom_fields WHERE id = ?', args: [id] });
+    return c.json({ customField: customFieldShape(fresh.rows[0]) });
+  },
+);
+
+workspaceRoutes.delete('/custom-fields/:id{[0-9]+}', async (c) => {
+  const db = c.get('db');
+  const userId = c.get('userId');
+  const id = Number(c.req.param('id'));
+  const res = await db.execute({ sql: 'SELECT * FROM custom_fields WHERE id = ? LIMIT 1', args: [id] });
+  const existing = res.rows[0] as any;
+  if (!existing || !visible(existing.visibility, existing.owner_user_id, userId)) {
+    return c.json({ error: 'Custom field not found' }, 404);
+  }
+  if (existing.visibility === 'private' && existing.owner_user_id !== userId) {
+    return c.json({ error: 'Custom field not found' }, 404);
+  }
+
+  const idKey = String(id);
+  await db.transaction(async (tx) => {
+    await tx.execute({ sql: 'DELETE FROM custom_fields WHERE id = ?', args: [id] });
+    for (const table of ['projects', 'lists'] as const) {
+      const rows = await tx.execute({ sql: `SELECT id, custom_field_ids_json FROM ${table}`, args: [] });
+      for (const row of rows.rows as any[]) {
+        const ids = normalizeCustomFieldIds(JSON.parse(String(row.custom_field_ids_json || '[]')));
+        if (!ids.includes(id)) continue;
+        await tx.execute({
+          sql: `UPDATE ${table} SET custom_field_ids_json = ? WHERE id = ?`,
+          args: [JSON.stringify(ids.filter((x) => x !== id)), Number(row.id)],
+        });
+      }
+    }
+    const taskRows = await tx.execute({ sql: 'SELECT id, custom_fields_json FROM tasks', args: [] });
+    for (const row of taskRows.rows as any[]) {
+      const values = normalizeCustomFieldValues(JSON.parse(String(row.custom_fields_json || '{}')));
+      if (!(idKey in values)) continue;
+      delete values[idKey];
+      await tx.execute({
+        sql: 'UPDATE tasks SET custom_fields_json = ? WHERE id = ?',
+        args: [JSON.stringify(values), Number(row.id)],
+      });
+    }
+  });
+
+  await recordActivity(db, {
+    actorUserId: userId,
+    action: 'custom_field.deleted',
+    entityType: 'household',
+    entityId: id,
+    summary: `deleted the custom field “${existing.name}”`,
+    visibility: existing.visibility === 'private' ? 'private' : 'family',
+    ownerUserId: String(existing.owner_user_id),
+    metadata: { name: existing.name },
+  });
+  return c.json({ message: 'Custom field deleted' });
 });
 
 export { workspaceRoutes };

@@ -4,16 +4,17 @@
 	// badge, up to three label badges (with a +N overflow), a 2-line notes
 	// preview, a link indicator, and any feedback count — never a pill wall.
 	import { Star, CalendarDays, Check, Lock, Users, MoveRight, Link2, MessageSquare } from 'lucide-svelte';
-	import { taskActions } from '$lib/stores/app';
+	import { appStore, taskActions } from '$lib/stores/app';
 	import { uiActions } from '$lib/stores/ui';
 	import {
 		dueTone,
 		extractSafeUrls,
-		formatCost,
+		formatCustomFieldValue,
 		formatDue,
 		labelColorClass,
 		labelBadgeText,
-		prioritizeCardLabels
+		prioritizeCardLabels,
+		safeHttpUrl
 	} from '$lib/format';
 	import type { Member, Task } from '$lib/types';
 	import Avatar from './Avatar.svelte';
@@ -34,8 +35,15 @@
 	$: orderedLabels = prioritizeCardLabels(task.labels ?? []);
 	$: shownLabels = orderedLabels.slice(0, 3);
 	$: overflowLabels = orderedLabels.slice(3);
-	$: costText = formatCost(task.cost);
-	$: hasLink = extractSafeUrls(task.notes).length > 0;
+	$: fieldBadges = $appStore.customFields
+		.map((f) => {
+			const val = task.customFields?.[String(f.id)];
+			const text = formatCustomFieldValue(f.fieldType, val, f.name);
+			return text ? { id: f.id, name: f.name, fieldType: f.fieldType, text, url: f.fieldType === 'url' ? safeHttpUrl(val) : null } : null;
+		})
+		.filter((x): x is NonNullable<typeof x> => x !== null)
+		.slice(0, 3);
+	$: hasLink = extractSafeUrls(task.notes).length > 0 || fieldBadges.some((b) => b.url !== null);
 	$: latestComment = task.latestComment ?? null;
 	$: commentCount = task.commentCount ?? 0;
 
@@ -86,16 +94,19 @@
 		</button>
 	</div>
 
-	{#if costText || shownLabels.length > 0}
+	{#if fieldBadges.length > 0 || shownLabels.length > 0}
 		<div class="mt-2 flex flex-wrap items-center gap-1">
-			{#if costText}
+			{#each fieldBadges as badge (badge.id)}
 				<span
-					class="inline-flex h-6 items-center rounded-full bg-surface2 px-2 text-[11px] font-bold text-ink tabular-nums"
-					title="Cost"
+					class="inline-flex h-6 max-w-full items-center rounded-full bg-surface2 px-2 text-[11px] font-bold text-ink {badge.fieldType ===
+						'currency' || badge.fieldType === 'number'
+						? 'tabular-nums'
+						: ''}"
+					title={badge.name}
 				>
-					{costText}
+					<span class="truncate">{badge.text}</span>
 				</span>
-			{/if}
+			{/each}
 			{#each shownLabels as label (label)}
 				<span
 					class="inline-flex h-6 max-w-full items-center gap-1 rounded-full bg-surface2 px-2 text-[11px] font-semibold text-ink-soft"

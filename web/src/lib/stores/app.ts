@@ -9,6 +9,7 @@ import {
 	amendQueuedCreate,
 	bootstrapAPI,
 	columnsAPI,
+	customFieldsAPI,
 	dropQueuedCreate,
 	enqueue,
 	isOffline,
@@ -18,6 +19,8 @@ import {
 	subtasksAPI,
 	tasksAPI,
 	type ContainerCreate,
+	type CustomFieldCreate,
+	type CustomFieldUpdate,
 	type ProjectUpdate,
 	type TaskCreate,
 	type TaskUpdate
@@ -26,6 +29,8 @@ import type {
 	Column,
 	ColumnRole,
 	Container,
+	CustomField,
+	CustomFieldValues,
 	Family,
 	InstantiateTemplateResponse,
 	Member,
@@ -53,6 +58,7 @@ export interface AppState {
 	user: User | null;
 	family: Family | null;
 	members: Member[];
+	customFields: CustomField[];
 	containers: Container[];
 	tasks: Task[];
 	/** Loaded feedback threads, keyed by task id (fetched on demand). */
@@ -66,6 +72,7 @@ const initialState: AppState = {
 	user: null,
 	family: null,
 	members: [],
+	customFields: [],
 	containers: [],
 	tasks: [],
 	comments: {}
@@ -358,6 +365,7 @@ export async function loadApp(): Promise<void> {
 			user: data.user ?? null,
 			family: data.family ?? null,
 			members: data.members ?? [],
+			customFields: (data.customFields ?? []).slice().sort(byPosition),
 			containers,
 			tasks,
 			// Keep any feedback threads already loaded so an open sheet's thread
@@ -390,6 +398,18 @@ export async function syncApp(): Promise<void> {
 // Task mutations
 // ---------------------------------------------------------------------------
 
+function mergeCustomFields(
+	current: CustomFieldValues | undefined,
+	patch: CustomFieldValues
+): CustomFieldValues {
+	const next: CustomFieldValues = { ...(current ?? {}) };
+	for (const [k, v] of Object.entries(patch)) {
+		if (v === null || v === undefined || v === '') delete next[k];
+		else next[k] = v;
+	}
+	return next;
+}
+
 function applyLocal(task: Task, patch: TaskUpdate, state: AppState): Task {
 	const next: Task = { ...task };
 	if (patch.title !== undefined) next.title = patch.title;
@@ -402,7 +422,9 @@ function applyLocal(task: Task, patch: TaskUpdate, state: AppState): Task {
 	if (patch.dueDate !== undefined) next.dueDate = patch.dueDate ?? null;
 	if (patch.recurrenceRule !== undefined) next.recurrenceRule = patch.recurrenceRule ?? null;
 	if (patch.labels !== undefined) next.labels = patch.labels;
-	if (patch.cost !== undefined) next.cost = patch.cost ?? null;
+	if (patch.customFields !== undefined) {
+		next.customFields = mergeCustomFields(task.customFields, patch.customFields);
+	}
 	if (patch.position !== undefined) next.position = patch.position;
 	if (patch.listId !== undefined) next.listId = patch.listId ?? null;
 	if (patch.projectId !== undefined) next.projectId = patch.projectId ?? null;
@@ -441,7 +463,7 @@ export const taskActions = {
 			dueDate: input.dueDate ?? null,
 			recurrenceRule: input.recurrenceRule ?? null,
 			labels: input.labels ?? [],
-			cost: input.cost ?? null,
+			customFields: input.customFields ?? {},
 			completed: false,
 			completedAt: null,
 			completedByUserId: null,
@@ -915,6 +937,128 @@ export const containerActions = {
 };
 
 // ---------------------------------------------------------------------------
+// Custom fields — user-defined task fields created in Settings
+// ---------------------------------------------------------------------------
+
+/** Resolve the ordered custom field definitions attached to one container. */
+export function customFieldsForContainer(state: AppState, container: Container | null): CustomField[] {
+	if (!container) return [];
+	const ids = container.customFieldIds ?? [];
+	if (ids.length === 0) return [];
+	const byId = new Map(state.customFields.map((f) => [f.id, f]));
+	const out: CustomField[] = [];
+	for (const id of ids) {
+		const def = byId.get(id);
+		if (def) out.push(def);
+	}
+	return out;
+}
+
+/** Resolve all custom fields to render for a task: container's + any saved values. */
+export function customFieldsForTask(state: AppState, task: Task, container: Container | null): CustomField[] {
+	const attached = customFieldsForContainer(state, container);
+	const seen = new Set(attached.map((f) => f.id));
+	const out = [...attached];
+	const values = task.customFields ?? {};
+	for (const field of state.customFields) {
+		if (seen.has(field.id)) continue;
+		const v = values[String(field.id)];
+		if (v !== undefined && v !== null && v !== '') {
+			seen.add(field.id);
+			out.push(field);
+		}
+	}
+	return out;
+}
+
+export const customFieldActions = {
+	async refresh(): Promise<void> {
+		try {
+			const list = await customFieldsAPI.list();
+			appStore.update((s) => ({ ...s, customFields: list.slice().sort(byPosition) }));
+		} catch {
+			/* ignore background refresh failure */
+		}
+	},
+
+	async create(input: CustomFieldCreate): Promise<CustomField | null> {
+		if (isOffline()) {
+			fail('Connect to the internet to create a custom field.');
+			return null;
+		}
+		try {
+			const created = await customFieldsAPI.create(input);
+			appStore.update((s) => ({
+				...s,
+				customFields: [...s.customFields, created].sort(byPosition)
+			}));
+			notify(`Custom field “${created.name}” created.`);
+			return created;
+		} catch (err) {
+			fail(errorMessage(err, 'Could not create the custom field.'));
+			return null;
+		}
+	},
+
+	async update(id: number, patch: CustomFieldUpdate): Promise<CustomField | null> {
+		if (isOffline()) {
+			fail('Connect to the internet to update a custom field.');
+			return null;
+		}
+		try {
+			const saved = await customFieldsAPI.update(id, patch);
+			appStore.update((s) => ({
+				...s,
+				customFields: s.customFields.map((f) => (f.id === id ? saved : f)).sort(byPosition),
+				// If a field flipped to private, detach it locally from family containers.
+				containers:
+					saved.visibility === 'private'
+						? s.containers.map((c) =>
+								c.visibility === 'family'
+									? { ...c, customFieldIds: (c.customFieldIds ?? []).filter((fid) => fid !== id) }
+									: c
+							)
+						: s.containers
+			}));
+			notify(`Updated “${saved.name}”.`);
+			return saved;
+		} catch (err) {
+			fail(errorMessage(err, 'Could not update the custom field.'));
+			return null;
+		}
+	},
+
+	async remove(id: number): Promise<void> {
+		if (isOffline()) {
+			fail('Connect to the internet to delete a custom field.');
+			return;
+		}
+		const prev = get(appStore).customFields.find((f) => f.id === id);
+		const idKey = String(id);
+		try {
+			await customFieldsAPI.remove(id);
+			appStore.update((s) => ({
+				...s,
+				customFields: s.customFields.filter((f) => f.id !== id),
+				containers: s.containers.map((c) => ({
+					...c,
+					customFieldIds: (c.customFieldIds ?? []).filter((fid) => fid !== id)
+				})),
+				tasks: s.tasks.map((t) => {
+					if (!t.customFields || !(idKey in t.customFields)) return t;
+					const next = { ...t.customFields };
+					delete next[idKey];
+					return { ...t, customFields: next };
+				})
+			}));
+			notify(prev ? `Deleted “${prev.name}”.` : 'Custom field deleted.');
+		} catch (err) {
+			fail(errorMessage(err, 'Could not delete the custom field.'));
+		}
+	}
+};
+
+// ---------------------------------------------------------------------------
 // Template-driven app-store updates
 // ---------------------------------------------------------------------------
 
@@ -947,6 +1091,11 @@ export const appActions = {
 			],
 			tasks: [...s.tasks.filter((t) => !belongs(t)), ...tasks]
 		}));
+		// If the template created/attached custom fields we haven't loaded yet, refresh them.
+		const known = new Set(get(appStore).customFields.map((f) => f.id));
+		if ((container.customFieldIds ?? []).some((id) => !known.has(id))) {
+			void customFieldActions.refresh();
+		}
 		uiActions.selectContainer(container.kind, container.id, container.defaultView);
 		return container;
 	},

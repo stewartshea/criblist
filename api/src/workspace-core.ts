@@ -13,29 +13,130 @@ export type Priority = 'low' | 'normal' | 'high' | 'urgent';
 /** A persisted container ordering. `manual` is the existing `position` order. */
 export type SortMode = 'manual' | 'label' | 'due' | 'priority' | 'alpha';
 /**
- * Optional per-task fields a container (project or list) can opt into.
- * Keeping these off by default prevents specialized fields like `cost` from
- * cluttering everyday lists (Groceries, Chores, Inbox) while establishing one
- * clean registry as more optional fields are added in the future.
+ * Supported value types for user-defined custom task fields.
+ * Users create custom fields in Settings (e.g. Cost [currency], Store [text],
+ * Product Link [url], Wrapped [checkbox]) and attach them only to the projects
+ * or lists that need them.
  */
-export const OPTIONAL_TASK_FIELDS = ['cost'] as const;
-export type OptionalTaskField = (typeof OPTIONAL_TASK_FIELDS)[number];
-const OPTIONAL_TASK_FIELD_SET = new Set<string>(OPTIONAL_TASK_FIELDS);
+export const CUSTOM_FIELD_TYPES = ['text', 'number', 'currency', 'url', 'date', 'checkbox'] as const;
+export type CustomFieldType = (typeof CUSTOM_FIELD_TYPES)[number];
+const CUSTOM_FIELD_TYPE_SET = new Set<string>(CUSTOM_FIELD_TYPES);
 
-/** Filter & dedupe an arbitrary list of field slugs into known optional fields. */
-export function normalizeEnabledFields(raw: unknown): OptionalTaskField[] {
+export type CustomFieldValue = string | number | boolean | null;
+export type CustomFieldValues = Record<string, CustomFieldValue>;
+
+export function customFieldTypeFrom(raw: unknown): CustomFieldType {
+  return typeof raw === 'string' && CUSTOM_FIELD_TYPE_SET.has(raw)
+    ? (raw as CustomFieldType)
+    : 'text';
+}
+
+/** Derive a stable lowercase snake_case key from a custom field name. */
+export function slugifyFieldKey(name: string): string {
+  const slug = name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 48);
+  return slug || 'field';
+}
+
+/** Normalize an arbitrary array into unique positive integer custom-field IDs. */
+export function normalizeCustomFieldIds(raw: unknown): number[] {
   if (!Array.isArray(raw)) return [];
-  const seen = new Set<OptionalTaskField>();
-  const out: OptionalTaskField[] = [];
+  const seen = new Set<number>();
+  const out: number[] = [];
   for (const item of raw) {
-    if (typeof item !== 'string') continue;
-    if (!OPTIONAL_TASK_FIELD_SET.has(item)) continue;
-    const field = item as OptionalTaskField;
-    if (seen.has(field)) continue;
-    seen.add(field);
-    out.push(field);
+    const id = Number(item);
+    if (!Number.isInteger(id) || id <= 0) continue;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
   }
   return out;
+}
+
+/** Normalize an arbitrary JSON value into a clean string-keyed custom field map. */
+export function normalizeCustomFieldValues(raw: unknown): CustomFieldValues {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: CustomFieldValues = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const key = k.trim();
+    if (!key) continue;
+    if (v === null || v === undefined) continue;
+    if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
+      out[key] = v;
+    }
+  }
+  return out;
+}
+
+/** Coerce and validate a single custom-field value according to its fieldType. */
+export function coerceCustomFieldValue(
+  fieldType: CustomFieldType,
+  raw: unknown,
+): { ok: true; value: CustomFieldValue } | { ok: false; error: string } {
+  if (raw === null || raw === undefined || raw === '') return { ok: true, value: null };
+  switch (fieldType) {
+    case 'text': {
+      const s = String(raw).trim();
+      if (!s) return { ok: true, value: null };
+      if (s.length > 500) return { ok: false, error: 'Text value must be 500 characters or fewer.' };
+      return { ok: true, value: s };
+    }
+    case 'number':
+    case 'currency': {
+      const n = typeof raw === 'number' ? raw : Number(String(raw).trim());
+      if (!Number.isFinite(n)) return { ok: false, error: `Expected a valid ${fieldType} value.` };
+      if (fieldType === 'currency') {
+        if (n < 0 || n > 1_000_000_000) return { ok: false, error: 'Currency value out of range.' };
+        return { ok: true, value: Math.round(n * 100) / 100 };
+      }
+      return { ok: true, value: n };
+    }
+    case 'url': {
+      const s = String(raw).trim();
+      if (!s) return { ok: true, value: null };
+      try {
+        const parsed = new URL(s);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+          return { ok: false, error: 'URL must start with http:// or https://.' };
+        }
+        return { ok: true, value: parsed.href };
+      } catch {
+        return { ok: false, error: 'Enter a valid http:// or https:// URL.' };
+      }
+    }
+    case 'date': {
+      const s = String(raw).trim();
+      if (!s) return { ok: true, value: null };
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+        return { ok: false, error: 'Date must be YYYY-MM-DD.' };
+      }
+      return { ok: true, value: s };
+    }
+    case 'checkbox': {
+      if (typeof raw === 'boolean') return { ok: true, value: raw };
+      if (raw === 'true' || raw === 1) return { ok: true, value: true };
+      if (raw === 'false' || raw === 0) return { ok: true, value: false };
+      return { ok: false, error: 'Checkbox value must be true or false.' };
+    }
+  }
+}
+
+export function customFieldShape(row: any) {
+  return {
+    id: Number(row.id),
+    key: String(row.key),
+    name: String(row.name),
+    fieldType: customFieldTypeFrom(row.field_type),
+    visibility: (row.visibility === 'private' ? 'private' : 'family') as Visibility,
+    ownerUserId: String(row.owner_user_id),
+    position: Number(row.position ?? 0),
+    createdAt: row.created_at ?? null,
+    updatedAt: row.updated_at ?? null,
+  };
 }
 
 /**
@@ -92,7 +193,7 @@ export function projectShape(row: any) {
     ownerUserId: row.owner_user_id,
     defaultView: row.default_view,
     sortMode: (row.sort_mode ?? 'manual') as SortMode,
-    enabledFields: normalizeEnabledFields(parseJson<string[]>(row.enabled_fields_json, [])),
+    customFieldIds: normalizeCustomFieldIds(parseJson<number[]>(row.custom_field_ids_json, [])),
     sourceTemplateId:
       row.source_template_id === null || row.source_template_id === undefined
         ? null
@@ -116,7 +217,7 @@ export function listShape(row: any) {
     ownerUserId: row.owner_user_id,
     defaultView: row.default_view,
     sortMode: (row.sort_mode ?? 'manual') as SortMode,
-    enabledFields: normalizeEnabledFields(parseJson<string[]>(row.enabled_fields_json, [])),
+    customFieldIds: normalizeCustomFieldIds(parseJson<number[]>(row.custom_field_ids_json, [])),
     sourceTemplateId:
       row.source_template_id === null || row.source_template_id === undefined
         ? null
@@ -166,18 +267,6 @@ export function isRejectedColumn(column: { role?: string | null; title?: string 
   return (REJECTED_COLUMN_TITLES as readonly string[]).includes(title);
 }
 
-/** Convert a currency amount to exact integer cents (or null when unset). */
-export function costToCents(cost: number | null | undefined): number | null {
-  if (cost === null || cost === undefined) return null;
-  return Math.round(cost * 100);
-}
-
-/** Convert exact integer cents back to a decimal currency amount. */
-export function centsToCost(cents: unknown): number | null {
-  if (cents === null || cents === undefined) return null;
-  return Number(cents) / 100;
-}
-
 /** The camelCase REST shape of one task feedback comment. */
 export function commentShape(row: any) {
   return {
@@ -221,7 +310,7 @@ export function taskShape(row: any, subtasks: unknown[] = []) {
     dueDate: row.due_date ?? null,
     recurrenceRule: row.recurrence_rule ?? null,
     labels: parseJson<string[]>(row.labels_json, []),
-    cost: centsToCost(row.cost_cents),
+    customFields: normalizeCustomFieldValues(parseJson<Record<string, unknown>>(row.custom_fields_json, {})),
     completed: Number(row.completed) === 1,
     completedAt: row.completed_at ?? null,
     completedByUserId: row.completed_by_user_id ?? null,
@@ -275,7 +364,7 @@ export interface CreateProjectInput {
   ownerUserId: string;
   defaultView?: ProjectView;
   sortMode?: SortMode;
-  enabledFields?: OptionalTaskField[];
+  customFieldIds?: number[];
   position?: number;
   columns?: Array<ColumnInput | string> | null;
   /** The custom template this project was instantiated from, if any. */
@@ -284,9 +373,9 @@ export interface CreateProjectInput {
 
 export async function createProject(db: SqliteFacade, input: CreateProjectInput): Promise<number> {
   const now = isoNow();
-  const enabledFields = normalizeEnabledFields(input.enabledFields ?? []);
+  const customFieldIds = normalizeCustomFieldIds(input.customFieldIds ?? []);
   const res = await db.execute({
-    sql: `INSERT INTO projects (title, description, icon, color, visibility, owner_user_id, default_view, sort_mode, enabled_fields_json, source_template_id, position, created_at, updated_at)
+    sql: `INSERT INTO projects (title, description, icon, color, visibility, owner_user_id, default_view, sort_mode, custom_field_ids_json, source_template_id, position, created_at, updated_at)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     args: [
       input.title,
@@ -297,7 +386,7 @@ export async function createProject(db: SqliteFacade, input: CreateProjectInput)
       input.ownerUserId,
       input.defaultView ?? 'board',
       input.sortMode ?? 'manual',
-      JSON.stringify(enabledFields),
+      JSON.stringify(customFieldIds),
       input.sourceTemplateId ?? null,
       input.position ?? 0,
       now,
@@ -322,7 +411,7 @@ export interface CreateListInput {
   ownerUserId: string;
   defaultView?: ProjectView;
   sortMode?: SortMode;
-  enabledFields?: OptionalTaskField[];
+  customFieldIds?: number[];
   position?: number;
   columns?: Array<ColumnInput | string> | null;
   /** The custom template this list was instantiated from, if any. */
@@ -331,9 +420,9 @@ export interface CreateListInput {
 
 export async function createList(db: SqliteFacade, input: CreateListInput): Promise<number> {
   const now = isoNow();
-  const enabledFields = normalizeEnabledFields(input.enabledFields ?? []);
+  const customFieldIds = normalizeCustomFieldIds(input.customFieldIds ?? []);
   const res = await db.execute({
-    sql: `INSERT INTO lists (project_id, title, icon, color, visibility, owner_user_id, default_view, sort_mode, enabled_fields_json, source_template_id, position, created_at, updated_at)
+    sql: `INSERT INTO lists (project_id, title, icon, color, visibility, owner_user_id, default_view, sort_mode, custom_field_ids_json, source_template_id, position, created_at, updated_at)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     args: [
       input.projectId ?? null,
@@ -344,7 +433,7 @@ export async function createList(db: SqliteFacade, input: CreateListInput): Prom
       input.ownerUserId,
       input.defaultView ?? 'list',
       input.sortMode ?? 'manual',
-      JSON.stringify(enabledFields),
+      JSON.stringify(customFieldIds),
       input.sourceTemplateId ?? null,
       input.position ?? 0,
       now,
@@ -375,7 +464,7 @@ export interface CreateTaskInput {
   dueDate?: string | null;
   recurrenceRule?: string | null;
   labels?: string[];
-  cost?: number | null;
+  customFields?: CustomFieldValues;
   completed?: boolean;
   position?: number;
 }
@@ -383,8 +472,9 @@ export interface CreateTaskInput {
 export async function createTask(db: SqliteFacade, input: CreateTaskInput): Promise<number> {
   const now = isoNow();
   const completed = input.completed ? 1 : 0;
+  const customFields = normalizeCustomFieldValues(input.customFields ?? {});
   const res = await db.execute({
-    sql: `INSERT INTO tasks (list_id, project_id, column_id, title, notes, visibility, owner_user_id, assigned_to_user_id, priority, starred, my_day_date, due_date, recurrence_rule, labels_json, cost_cents, completed, completed_at, completed_by_user_id, position, created_at, updated_at)
+    sql: `INSERT INTO tasks (list_id, project_id, column_id, title, notes, visibility, owner_user_id, assigned_to_user_id, priority, starred, my_day_date, due_date, recurrence_rule, labels_json, custom_fields_json, completed, completed_at, completed_by_user_id, position, created_at, updated_at)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     args: [
       input.listId ?? null,
@@ -401,7 +491,7 @@ export async function createTask(db: SqliteFacade, input: CreateTaskInput): Prom
       input.dueDate ?? null,
       input.recurrenceRule ?? null,
       JSON.stringify(input.labels ?? []),
-      costToCents(input.cost),
+      JSON.stringify(customFields),
       completed,
       completed ? now : null,
       completed ? input.ownerUserId : null,

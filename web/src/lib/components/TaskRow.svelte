@@ -5,7 +5,7 @@
 	import { Star, Check, Sun, Lock, Users, CalendarDays, Flag, FileText } from 'lucide-svelte';
 	import { containerOf, taskActions, appStore } from '$lib/stores/app';
 	import { uiActions } from '$lib/stores/ui';
-	import { containerTitle, dueTone, formatCost, formatDue, labelColorClass, PRIORITY_LABEL } from '$lib/format';
+	import { containerTitle, dueTone, formatCustomFieldValue, formatDue, labelColorClass, PRIORITY_LABEL } from '$lib/format';
 	import { todayIso, type Member, type Task } from '$lib/types';
 	import Avatar from './Avatar.svelte';
 	import ContainerIcon from './ContainerIcon.svelte';
@@ -23,6 +23,13 @@
 	$: container = showContext ? containerOf($appStore, task) : null;
 	$: tone = dueTone(task.dueDate);
 	$: inMyDay = task.myDayDate === todayIso();
+	$: fieldBadges = $appStore.customFields
+		.map((f) => {
+			const text = formatCustomFieldValue(f.fieldType, task.customFields?.[String(f.id)], f.name);
+			return text ? { id: f.id, name: f.name, fieldType: f.fieldType, text } : null;
+		})
+		.filter((x): x is NonNullable<typeof x> => x !== null)
+		.slice(0, 3);
 
 	function toggle() {
 		pop = true;
@@ -107,9 +114,16 @@
 				</span>
 			{/if}
 
-			{#if task.cost !== null && task.cost !== undefined}
-				<span class="{pill} bg-surface2 text-ink tabular-nums">{formatCost(task.cost)}</span>
-			{/if}
+			{#each fieldBadges as badge (badge.id)}
+				<span
+					class="{pill} bg-surface2 text-ink {badge.fieldType === 'currency' || badge.fieldType === 'number'
+						? 'tabular-nums'
+						: ''}"
+					title={badge.name}
+				>
+					<span class="max-w-[8rem] truncate">{badge.text}</span>
+				</span>
+			{/each}
 
 			{#each task.labels as label (label)}
 				<span class="{pill} bg-surface2 text-ink-soft">

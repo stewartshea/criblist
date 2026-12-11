@@ -4,7 +4,7 @@
 	// with a column switcher and a 1-tap Triage control, so a phone never has to
 	// fight two axes of scrolling.
 	import { Plus, X, MoreHorizontal, MoveRight, Check } from 'lucide-svelte';
-	import { appStore, columnsFor, containerActions, taskActions } from '$lib/stores/app';
+	import { appStore, columnsFor, containerActions, customFieldsForContainer, taskActions } from '$lib/stores/app';
 	import { groupTasksByLabel, sortTasks, taskMatchesLabels, UNLABELED } from '$lib/sort';
 	import {
 		formatCost,
@@ -75,22 +75,27 @@
 		return out;
 	}
 
-	function pricedCount(items: Task[]): number {
-		return items.filter((t) => typeof t.cost === 'number').length;
+	$: attachedCustomFields = customFieldsForContainer($appStore, container);
+	$: currencyField = attachedCustomFields.find((f) => f.fieldType === 'currency') ?? null;
+	$: currencyKey = currencyField ? String(currencyField.id) : null;
+
+	function pricedCount(items: Task[], key: string | null): number {
+		if (!key) return 0;
+		return items.filter((t) => typeof t.customFields?.[key] === 'number').length;
 	}
-	function costTotal(items: Task[]): number {
+	function costTotal(items: Task[], key: string | null): number {
+		if (!key) return 0;
 		const cents = items.reduce(
-			(sum, t) => sum + (typeof t.cost === 'number' ? Math.round(t.cost * 100) : 0),
+			(sum, t) => sum + (typeof t.customFields?.[key] === 'number' ? Math.round((t.customFields[key] as number) * 100) : 0),
 			0
 		);
 		return cents / 100;
 	}
-	function columnCostText(items: Task[]): string {
-		return costEnabled && pricedCount(items) > 0 ? formatCost(costTotal(items)) : '';
+	function columnCostText(items: Task[], key: string | null): string {
+		return key && pricedCount(items, key) > 0 ? formatCost(costTotal(items, key)) : '';
 	}
-	$: costEnabled = (container.enabledFields ?? []).includes('cost');
-	$: boardPricedCount = costEnabled ? pricedCount(visibleTasks) : 0;
-	$: boardCostText = costEnabled && boardPricedCount > 0 ? formatCost(costTotal(visibleTasks)) : '';
+	$: boardPricedCount = pricedCount(visibleTasks, currencyKey);
+	$: boardCostText = currencyKey && boardPricedCount > 0 ? formatCost(costTotal(visibleTasks, currencyKey)) : '';
 
 	function onDragStart(event: DragEvent, task: Task) {
 		dragTaskId = task.id;
@@ -187,9 +192,9 @@
 
 <div class="mb-3">
 	<LabelFilterBar tasks={tasks} {activeLabels} onToggle={onToggleLabel} onClear={onClearLabels} />
-	{#if boardCostText}
+	{#if boardCostText && currencyField}
 		<p class="mt-2 text-xs font-semibold text-ink-soft tabular-nums">
-			Board spend {boardCostText} · {boardPricedCount} {boardPricedCount === 1 ? 'item' : 'items'}
+			Total {currencyField.name} {boardCostText} · {boardPricedCount} {boardPricedCount === 1 ? 'item' : 'items'}
 		</p>
 	{/if}
 </div>
@@ -238,9 +243,9 @@
 						? `/${group.column.wipLimit}`
 						: ''}</span
 				>
-				{#if costEnabled && columnCostText(group.items)}
+				{#if currencyKey && columnCostText(group.items, currencyKey)}
 					<span class="rounded-full bg-surface px-1.5 text-[11px] font-bold text-ink-soft tabular-nums">
-						{columnCostText(group.items)}
+						{columnCostText(group.items, currencyKey)}
 					</span>
 				{/if}
 				<div class="relative ml-auto flex items-center">

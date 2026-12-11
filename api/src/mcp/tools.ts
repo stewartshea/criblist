@@ -25,7 +25,8 @@ import {
 import { callFamilyRoute } from './caller';
 import { templateBlueprintSchema } from '../templates';
 import { computeAvailability } from '../calendar-sync';
-import { OPTIONAL_TASK_FIELDS } from '../workspace-core';
+import { CUSTOM_FIELD_TYPES } from '../workspace-core';
+import type { RouteCustomField } from './tool-kit';
 
 const VISIBILITY = z.enum(['private', 'family']);
 const PRIORITY = z.enum(['low', 'normal', 'high', 'urgent']);
@@ -33,7 +34,8 @@ const VIEW = z.enum(['list', 'board']);
 const KIND = z.enum(['list', 'project']);
 const SMART_VIEW = z.enum(['my_day', 'starred', 'inbox', 'assigned', 'upcoming']);
 const SORT_MODE = z.enum(['manual', 'label', 'due', 'priority', 'alpha']);
-const OPTIONAL_FIELD = z.enum(OPTIONAL_TASK_FIELDS);
+const CUSTOM_FIELD_TYPE = z.enum(CUSTOM_FIELD_TYPES);
+const CUSTOM_FIELD_VALUE = z.union([z.string(), z.number(), z.boolean(), z.null()]);
 const PRIORITY_RANK: Record<string, number> = { urgent: 0, high: 1, normal: 2, low: 3 };
 
 const READ = { readOnlyHint: true } as const;
@@ -153,6 +155,37 @@ function taskMatchesLabelFilter(task: RouteTask, wanted: string[]): boolean {
     if (![...values].some((l) => labels.has(l))) return false;
   }
   return true;
+}
+
+/** All custom fields the MCP token is allowed to see (respecting `allowPrivate`). */
+function visibleCustomFields(bootstrap: BootstrapData, ctx: ToolContext): RouteCustomField[] {
+  return (bootstrap.customFields ?? []).filter((f) => ctx.allowPrivate || f.visibility === 'family');
+}
+
+/**
+ * Resolve agent-supplied `custom_fields` keys (id string, slug `key`, or
+ * case-insensitive display `name`) into canonical stringified field IDs,
+ * enforcing `allowPrivate`.
+ */
+function resolveMcpCustomFields(
+  fields: RouteCustomField[],
+  raw: Record<string, string | number | boolean | null>,
+): Record<string, string | number | boolean | null> {
+  const byId = new Map(fields.map((f) => [String(f.id), f]));
+  const byKey = new Map(fields.map((f) => [f.key.toLowerCase(), f]));
+  const byName = new Map(fields.map((f) => [f.name.trim().toLowerCase(), f]));
+  const out: Record<string, string | number | boolean | null> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    const clean = k.trim().toLowerCase();
+    const match = byId.get(k) ?? byKey.get(clean) ?? byName.get(clean);
+    if (!match) {
+      throw new McpScopeError(
+        `Custom field "${k}" was not found. Call list_custom_fields or create_custom_field first.`,
+      );
+    }
+    out[String(match.id)] = v;
+  }
+  return out;
 }
 
 /** A map of every visible column id -> its route shape. */
@@ -335,6 +368,8 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         const visibleProjects = bootstrap.projects.filter((p) => ctx.allowPrivate || p.visibility === 'family');
         const visibleLists = bootstrap.lists.filter((l) => ctx.allowPrivate || l.visibility === 'family');
         const visibleTasks = bootstrap.tasks.filter((t) => ctx.allowPrivate || t.visibility === 'family');
+        const fields = visibleCustomFields(bootstrap, ctx);
+        const visibleFieldIds = new Set(fields.map((f) => f.id));
         const today = todayIso();
         const open = visibleTasks.filter((t) => !t.completed);
         return jsonResult({
@@ -345,13 +380,20 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
             assigned: open.filter((t) => t.assignedToUserId === ctx.userId).length,
             upcoming: open.filter((t) => t.dueDate !== null && t.dueDate >= today).length,
           },
+          customFields: fields.map((f) => ({
+            id: f.id,
+            key: f.key,
+            name: f.name,
+            fieldType: f.fieldType,
+            visibility: f.visibility,
+          })),
           projects: visibleProjects.map((p) => ({
             id: p.id,
             title: p.title,
             visibility: p.visibility,
             sortMode: p.sortMode ?? 'manual',
             defaultView: p.defaultView,
-            enabledFields: p.enabledFields ?? [],
+            customFieldIds: (p.customFieldIds ?? []).filter((id) => visibleFieldIds.has(id)),
             labels: labelsForContainer(visibleTasks, 'project', p.id),
             columns: p.columns.map((c) => c.title),
           })),
@@ -362,7 +404,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
             projectId: l.projectId ?? null,
             sortMode: l.sortMode ?? 'manual',
             defaultView: l.defaultView,
-            enabledFields: l.enabledFields ?? [],
+            customFieldIds: (l.customFieldIds ?? []).filter((id) => visibleFieldIds.has(id)),
             labels: labelsForContainer(visibleTasks, 'list', l.id),
             columns: l.columns.map((c) => c.title),
           })),
@@ -390,6 +432,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
       try {
         const bootstrap = await fetchBootstrap(ctx);
         const visibleTasks = bootstrap.tasks.filter((t) => ctx.allowPrivate || t.visibility === 'family');
+        const visibleFieldIds = new Set(visibleCustomFields(bootstrap, ctx).map((f) => f.id));
         const containers = allContainers(bootstrap)
           .filter(({ container }) => ctx.allowPrivate || container.visibility === 'family')
           .filter(({ kind: k }) => (kind ? k === kind : true))
@@ -403,7 +446,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
             projectId: container.projectId ?? null,
             defaultView: container.defaultView,
             sortMode: container.sortMode ?? 'manual',
-            enabledFields: container.enabledFields ?? [],
+            customFieldIds: (container.customFieldIds ?? []).filter((id) => visibleFieldIds.has(id)),
             labels: labelsForContainer(visibleTasks, k, container.id),
             archivedAt: container.archivedAt ?? null,
             columns: container.columns.map((c) => ({
@@ -661,7 +704,10 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         my_day: z.boolean().optional().describe('Add the task to My Day'),
         visibility: VISIBILITY.optional().describe('private | family (defaults to the parent list/project)'),
         labels: z.array(z.string()).optional().describe('Labels to attach'),
-        cost: z.number().min(0).nullish().describe('Optional cost/price (e.g. 65 or 49.99), stored as exact cents'),
+        custom_fields: z
+          .record(CUSTOM_FIELD_VALUE)
+          .optional()
+          .describe('Custom field values keyed by field id, slug key (e.g. "cost"), or field name (e.g. "Cost")'),
         subtasks: z.array(z.string()).optional().describe('Subtask titles to create with the task'),
       },
       annotations: WRITE,
@@ -695,6 +741,10 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
             columnId = match.id;
           }
 
+          const customFields = args.custom_fields
+            ? resolveMcpCustomFields(visibleCustomFields(bootstrap, ctx), args.custom_fields)
+            : undefined;
+
           const created = await callFamilyRoute<{ task: RouteTask }>({
             ...ctx,
             path: '/api/v1/tasks',
@@ -711,7 +761,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
               myDayDate: args.my_day ? todayIso() : null,
               dueDate: args.due_date ?? null,
               labels: args.labels,
-              cost: args.cost ?? null,
+              customFields,
             },
             tool: 'create_task',
           });
@@ -757,7 +807,10 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         labels: z.array(z.string()).optional().describe('Replace every label on the task'),
         add_labels: z.array(z.string()).optional().describe('Add labels, skipping any that already exist (case-insensitive)'),
         remove_labels: z.array(z.string()).optional().describe('Remove labels by name (case-insensitive)'),
-        cost: z.number().min(0).nullish().describe('Set the optional cost/price (null clears it)'),
+        custom_fields: z
+          .record(CUSTOM_FIELD_VALUE)
+          .optional()
+          .describe('Merge custom field values keyed by field id, key, or name (pass null to clear a field)'),
         visibility: VISIBILITY.optional(),
       },
       annotations: UPDATE,
@@ -803,7 +856,9 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           else if (args.add_labels !== undefined || args.remove_labels !== undefined) {
             body.labels = mergeLabels(task.labels ?? [], args.add_labels ?? [], args.remove_labels ?? []);
           }
-          if (args.cost !== undefined) body.cost = args.cost;
+          if (args.custom_fields !== undefined) {
+            body.customFields = resolveMcpCustomFields(visibleCustomFields(bootstrap, ctx), args.custom_fields);
+          }
           if (args.visibility !== undefined) body.visibility = args.visibility;
 
           const updated = await callFamilyRoute<{ task: RouteTask }>({
@@ -976,10 +1031,10 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         visibility: VISIBILITY.optional().describe('private | family (default family)'),
         default_view: VIEW.optional().describe('list | board'),
         sort_mode: SORT_MODE.optional().describe('manual | label | due | priority | alpha (default manual)'),
-        enabled_fields: z
-          .array(OPTIONAL_FIELD)
+        custom_field_ids: z
+          .array(z.number().int().positive())
           .optional()
-          .describe('Optional per-task fields to enable on this container (e.g. ["cost"] for shopping/budget boards; default [])'),
+          .describe('IDs of custom fields to attach to this container (see list_custom_fields; default [])'),
         project_id: z.number().int().positive().nullish().describe('For lists: the project to place it in'),
         columns: z.array(z.string()).optional().describe('Custom column titles, in order'),
       },
@@ -991,6 +1046,13 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           const visibility = args.visibility ?? 'family';
           if (!ctx.allowPrivate && visibility === 'private') {
             throw new McpScopeError('This MCP token cannot create private items.');
+          }
+          if (args.custom_field_ids && args.custom_field_ids.length > 0 && !ctx.allowPrivate) {
+            const bootstrap = await fetchBootstrap(ctx);
+            const allowed = new Set(visibleCustomFields(bootstrap, ctx).map((f) => f.id));
+            for (const id of args.custom_field_ids) {
+              if (!allowed.has(id)) throw new McpScopeError(`Custom field ${id} was not found.`);
+            }
           }
           const columns = (args.columns ?? []).map((title) => ({ title }));
 
@@ -1006,7 +1068,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
                 visibility,
                 defaultView: args.default_view,
                 sortMode: args.sort_mode,
-                enabledFields: args.enabled_fields,
+                customFieldIds: args.custom_field_ids,
                 columns: columns.length ? columns : undefined,
               },
               tool: 'create_container',
@@ -1025,7 +1087,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
               visibility,
               defaultView: args.default_view,
               sortMode: args.sort_mode,
-              enabledFields: args.enabled_fields,
+              customFieldIds: args.custom_field_ids,
               columns: columns.length ? columns : undefined,
             },
             tool: 'create_container',
@@ -1043,7 +1105,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     {
       title: 'Update a list or project',
       description:
-        'Update a visible list or project — its title, visibility, default_view, persisted sort_mode, and/or enabled_fields (e.g. ["cost"] to turn on item cost tracking for a project). Setting sort_mode to "label" is how an agent organizes a shared list by store so every household device sees the grouping.',
+        'Update a visible list or project — its title, visibility, default_view, persisted sort_mode, and/or custom_field_ids (attach custom fields defined in Settings to this container).',
       inputSchema: {
         kind: KIND.describe('list or project'),
         container_id: z.number().int().positive().describe('The container id'),
@@ -1051,14 +1113,14 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         visibility: VISIBILITY.optional().describe('private | family'),
         default_view: VIEW.optional().describe('list | board'),
         sort_mode: SORT_MODE.optional().describe('manual | label | due | priority | alpha'),
-        enabled_fields: z
-          .array(OPTIONAL_FIELD)
+        custom_field_ids: z
+          .array(z.number().int().positive())
           .optional()
-          .describe('Optional per-task fields enabled on this container (e.g. ["cost"], or [] to disable)'),
+          .describe('Replace the list of custom field IDs attached to this container'),
       },
       annotations: UPDATE,
     },
-    async ({ kind, container_id, title, visibility, default_view, sort_mode, enabled_fields }) => {
+    async ({ kind, container_id, title, visibility, default_view, sort_mode, custom_field_ids }) => {
       try {
         return await withWrite(ctx, async () => {
           const bootstrap = await fetchBootstrap(ctx);
@@ -1071,13 +1133,19 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           if (!ctx.allowPrivate && visibility === 'private') {
             throw new McpScopeError('This MCP token cannot move items into private visibility.');
           }
+          if (custom_field_ids !== undefined && !ctx.allowPrivate) {
+            const allowed = new Set(visibleCustomFields(bootstrap, ctx).map((f) => f.id));
+            for (const id of custom_field_ids) {
+              if (!allowed.has(id)) throw new McpScopeError(`Custom field ${id} was not found.`);
+            }
+          }
 
           const body: Record<string, unknown> = {};
           if (title !== undefined) body.title = title;
           if (visibility !== undefined) body.visibility = visibility;
           if (default_view !== undefined) body.defaultView = default_view;
           if (sort_mode !== undefined) body.sortMode = sort_mode;
-          if (enabled_fields !== undefined) body.enabledFields = enabled_fields;
+          if (custom_field_ids !== undefined) body.customFieldIds = custom_field_ids;
 
           const path = kind === 'project' ? `/api/v1/projects/${container_id}` : `/api/v1/lists/${container_id}`;
           const updated = await callFamilyRoute<{ project?: RouteContainer; list?: RouteContainer }>({
@@ -1303,20 +1371,151 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     },
   );
 
+  // ── Custom fields ──────────────────────────────────────────────────────────
+
+  server.registerTool(
+    'list_custom_fields',
+    {
+      title: 'List custom fields',
+      description:
+        'List all visible user-defined custom task fields (created in Settings or via MCP), including id, key, name, fieldType (text|number|currency|url|date|checkbox), and visibility.',
+      annotations: READ,
+    },
+    async () => {
+      try {
+        const bootstrap = await fetchBootstrap(ctx);
+        const customFields = visibleCustomFields(bootstrap, ctx);
+        return jsonResult({ customFields, count: customFields.length });
+      } catch (err) {
+        return toolError(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    'create_custom_field',
+    {
+      title: 'Create a custom field',
+      description:
+        'Create a custom task field (e.g. Cost [currency], Store [text], Product Link [url], Wrapped [checkbox]) that can then be attached to any project or list via update_container/create_container.',
+      inputSchema: {
+        name: z.string().min(1).max(60).describe('Display name, e.g. "Cost", "Store", "Size"'),
+        field_type: CUSTOM_FIELD_TYPE.optional().describe('text | number | currency | url | date | checkbox (default text)'),
+        visibility: VISIBILITY.optional().describe('private | family (default family)'),
+      },
+      annotations: WRITE,
+    },
+    async ({ name, field_type, visibility }) => {
+      try {
+        return await withWrite(ctx, async () => {
+          const vis = visibility ?? 'family';
+          if (!ctx.allowPrivate && vis === 'private') {
+            throw new McpScopeError('This MCP token cannot create private custom fields.');
+          }
+          const res = await callFamilyRoute<{ customField: RouteCustomField }>({
+            ...ctx,
+            path: '/api/v1/custom-fields',
+            method: 'POST',
+            body: { name, fieldType: field_type ?? 'text', visibility: vis },
+            tool: 'create_custom_field',
+          });
+          return jsonResult({ customField: res.customField });
+        });
+      } catch (err) {
+        return toolError(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    'update_custom_field',
+    {
+      title: 'Update a custom field',
+      description: 'Rename, change type, or change visibility of a visible custom field.',
+      inputSchema: {
+        field_id: z.number().int().positive().describe('The custom field id'),
+        name: z.string().min(1).max(60).optional(),
+        field_type: CUSTOM_FIELD_TYPE.optional(),
+        visibility: VISIBILITY.optional(),
+      },
+      annotations: UPDATE,
+    },
+    async ({ field_id, name, field_type, visibility }) => {
+      try {
+        return await withWrite(ctx, async () => {
+          const bootstrap = await fetchBootstrap(ctx);
+          const existing = visibleCustomFields(bootstrap, ctx).find((f) => f.id === field_id);
+          if (!existing) throw new McpScopeError(`Custom field ${field_id} was not found.`);
+          if (!ctx.allowPrivate && visibility === 'private') {
+            throw new McpScopeError('This MCP token cannot make items private.');
+          }
+          const body: Record<string, unknown> = {};
+          if (name !== undefined) body.name = name;
+          if (field_type !== undefined) body.fieldType = field_type;
+          if (visibility !== undefined) body.visibility = visibility;
+          const res = await callFamilyRoute<{ customField: RouteCustomField }>({
+            ...ctx,
+            path: `/api/v1/custom-fields/${field_id}`,
+            method: 'PATCH',
+            body,
+            tool: 'update_custom_field',
+          });
+          return jsonResult({ customField: res.customField });
+        });
+      } catch (err) {
+        return toolError(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    'delete_custom_field',
+    {
+      title: 'Delete a custom field',
+      description: 'Delete a custom field and detach it from all containers and tasks.',
+      inputSchema: {
+        field_id: z.number().int().positive().describe('The custom field id'),
+      },
+      annotations: WRITE,
+    },
+    async ({ field_id }) => {
+      try {
+        return await withWrite(ctx, async () => {
+          const bootstrap = await fetchBootstrap(ctx);
+          const existing = visibleCustomFields(bootstrap, ctx).find((f) => f.id === field_id);
+          if (!existing) throw new McpScopeError(`Custom field ${field_id} was not found.`);
+          await callFamilyRoute({
+            ...ctx,
+            path: `/api/v1/custom-fields/${field_id}`,
+            method: 'DELETE',
+            tool: 'delete_custom_field',
+          });
+          return jsonResult({ deleted: field_id });
+        });
+      } catch (err) {
+        return toolError(err);
+      }
+    },
+  );
+
   server.registerTool(
     'summarize_container',
     {
-      title: 'Summarize a container’s spend & feedback',
+      title: 'Summarize a container’s numeric/currency fields & feedback',
       description:
-        'Deterministic rollups for a visible list or project computed from each task’s exact `cost`: per-column counts and total spend, per-facet (default "for:") counts and spend broken down by column, tasks missing a cost or the facet, and the most recent feedback notes.',
+        'Deterministic rollups for a visible list or project computed from an attached currency/number custom field (auto-picks the first currency field attached to the container, or pass sum_field by key/name/id): per-column counts and totals, per-facet (default "for:") breakdowns, tasks missing the field or facet, and the most recent feedback notes.',
       inputSchema: {
         kind: KIND.describe('list or project'),
         container_id: z.number().int().positive().describe('The container id'),
         facet_key: z.string().optional().describe('The label facet to break down by (default "for")'),
+        sum_field: z
+          .string()
+          .optional()
+          .describe('Optional custom field id, key, or name to sum (defaults to the container’s first currency custom field)'),
       },
       annotations: READ,
     },
-    async ({ kind, container_id, facet_key }) => {
+    async ({ kind, container_id, facet_key, sum_field }) => {
       try {
         const bootstrap = await fetchBootstrap(ctx);
         const container = allContainers(bootstrap).find(
@@ -1324,6 +1523,29 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         )?.container;
         if (!container || (!ctx.allowPrivate && container.visibility === 'private')) {
           throw new McpScopeError(`Container ${container_id} was not found.`);
+        }
+
+        const fields = visibleCustomFields(bootstrap, ctx);
+        const fieldById = new Map(fields.map((f) => [f.id, f]));
+        const attached = (container.customFieldIds ?? [])
+          .map((id) => fieldById.get(id))
+          .filter((f): f is RouteCustomField => Boolean(f));
+
+        let targetField: RouteCustomField | null = null;
+        if (sum_field) {
+          const q = sum_field.trim().toLowerCase();
+          targetField =
+            fields.find(
+              (f) => String(f.id) === sum_field || f.key.toLowerCase() === q || f.name.trim().toLowerCase() === q,
+            ) ?? null;
+          if (!targetField) {
+            throw new McpScopeError(`Custom field "${sum_field}" was not found.`);
+          }
+        } else {
+          targetField =
+            attached.find((f) => f.fieldType === 'currency') ??
+            attached.find((f) => f.fieldType === 'number') ??
+            null;
         }
 
         const facetKey = (facet_key ?? 'for').replace(/:$/, '').trim().toLowerCase();
@@ -1342,24 +1564,27 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
 
         interface Bucket {
           count: number;
-          priced_count: number;
+          valued_count: number;
           total_cents: number;
         }
         const bump = (map: Map<string, Bucket>, key: string): Bucket => {
           let bucket = map.get(key);
           if (!bucket) {
-            bucket = { count: 0, priced_count: 0, total_cents: 0 };
+            bucket = { count: 0, valued_count: 0, total_cents: 0 };
             map.set(key, bucket);
           }
           return bucket;
         };
         const serializeBucket = (b: Bucket) => ({
           count: b.count,
-          priced_count: b.priced_count,
+          priced_count: b.valued_count,
           total: b.total_cents / 100,
         });
-        const costCentsOf = (t: RouteTask): number | null =>
-          typeof t.cost === 'number' ? Math.round(t.cost * 100) : null;
+        const numericCentsOf = (t: RouteTask): number | null => {
+          if (!targetField) return null;
+          const raw = (t.customFields ?? {})[String(targetField.id)];
+          return typeof raw === 'number' && Number.isFinite(raw) ? Math.round(raw * 100) : null;
+        };
         const facetValueOf = (t: RouteTask): string | null => {
           const match = (t.labels ?? []).find((l) => l.toLowerCase().startsWith(`${facetKey}:`));
           if (!match) return null;
@@ -1369,19 +1594,21 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
 
         const byColumn = new Map<string, Bucket>();
         const byFacet = new Map<string, Map<string, Bucket>>();
-        const missingCostTaskIds: number[] = [];
+        const missingFieldTaskIds: number[] = [];
         const missingFacetTaskIds: number[] = [];
 
         for (const t of tasks) {
           const column = columnTitle(t.columnId);
           const columnBucket = bump(byColumn, column);
           columnBucket.count += 1;
-          const costCents = costCentsOf(t);
-          if (costCents === null) {
-            missingCostTaskIds.push(t.id);
-          } else {
-            columnBucket.priced_count += 1;
-            columnBucket.total_cents += costCents;
+          const cents = numericCentsOf(t);
+          if (targetField) {
+            if (cents === null) {
+              missingFieldTaskIds.push(t.id);
+            } else {
+              columnBucket.valued_count += 1;
+              columnBucket.total_cents += cents;
+            }
           }
 
           const facetValue = facetValueOf(t);
@@ -1395,9 +1622,9 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
             }
             const facetBucket = bump(perColumn, column);
             facetBucket.count += 1;
-            if (costCents !== null) {
-              facetBucket.priced_count += 1;
-              facetBucket.total_cents += costCents;
+            if (cents !== null) {
+              facetBucket.valued_count += 1;
+              facetBucket.total_cents += cents;
             }
           }
         }
@@ -1423,6 +1650,9 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           kind,
           container_id,
           facet_key: facetKey,
+          sumField: targetField
+            ? { id: targetField.id, key: targetField.key, name: targetField.name, fieldType: targetField.fieldType }
+            : null,
           task_count: tasks.length,
           byColumn: Object.fromEntries([...byColumn].map(([col, b]) => [col, serializeBucket(b)])),
           byFacet: Object.fromEntries(
@@ -1431,7 +1661,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
               Object.fromEntries([...cols].map(([col, b]) => [col, serializeBucket(b)])),
             ]),
           ),
-          missingCostTaskIds,
+          missingFieldTaskIds,
           missingFacetTaskIds,
           recentFeedback,
         });

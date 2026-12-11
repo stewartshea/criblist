@@ -16,26 +16,35 @@ export type Priority = 'low' | 'normal' | 'high' | 'urgent';
 export type SortMode = 'manual' | 'label' | 'due' | 'priority' | 'alpha';
 
 /**
- * Optional per-task fields a project or list can opt into. Off by default so
- * specialized fields like `cost` never clutter everyday lists or Inbox tasks.
+ * Supported value types for user-defined custom task fields.
+ * Users create custom fields in Settings (e.g. Cost [currency], Store [text],
+ * Product Link [url], Wrapped [checkbox]) and attach them per project/list.
  */
-export const OPTIONAL_TASK_FIELDS = ['cost'] as const;
-export type OptionalTaskField = (typeof OPTIONAL_TASK_FIELDS)[number];
+export const CUSTOM_FIELD_TYPES = ['text', 'number', 'currency', 'url', 'date', 'checkbox'] as const;
+export type CustomFieldType = (typeof CUSTOM_FIELD_TYPES)[number];
+export type CustomFieldValue = string | number | boolean | null;
+export type CustomFieldValues = Record<string, CustomFieldValue>;
 
-export interface OptionalFieldMeta {
-	id: OptionalTaskField;
-	label: string;
-	description: string;
+export const CUSTOM_FIELD_TYPE_LABEL: Record<CustomFieldType, string> = {
+	text: 'Text',
+	number: 'Number',
+	currency: 'Currency ($)',
+	url: 'Link (URL)',
+	date: 'Date',
+	checkbox: 'Checkbox'
+};
+
+export interface CustomField {
+	id: number;
+	key: string;
+	name: string;
+	fieldType: CustomFieldType;
+	visibility: Visibility;
+	ownerUserId: string;
+	position: number;
+	createdAt?: string | null;
+	updatedAt?: string | null;
 }
-
-/** Human labels and hints for the Create/Edit container modal checkboxes. */
-export const OPTIONAL_FIELD_OPTIONS: readonly OptionalFieldMeta[] = [
-	{
-		id: 'cost',
-		label: 'Cost',
-		description: 'Track item prices and show column and board spend totals.'
-	}
-];
 
 /**
  * The semantic role of a Kanban column. `done` marks a completion lane (e.g.
@@ -325,8 +334,8 @@ export interface Task {
 	dueDate: string | null;
 	recurrenceRule: string | null;
 	labels: string[];
-	/** Optional cost/price in decimal currency, or null when unset. */
-	cost: number | null;
+	/** Custom field values keyed by stringified `custom_fields.id`. */
+	customFields?: CustomFieldValues;
 	completed: boolean;
 	completedAt: string | null;
 	completedByUserId: string | null;
@@ -355,8 +364,8 @@ export interface Container {
 	defaultView: ViewMode;
 	/** The persisted ordering everyone in the household sees. */
 	sortMode: SortMode;
-	/** Optional per-task fields enabled on this container (e.g. `['cost']`). */
-	enabledFields?: OptionalTaskField[];
+	/** Custom field IDs enabled on this container (see `appStore.customFields`). */
+	customFieldIds?: number[];
 	/** For lists nested inside a project; null for a top-level list. */
 	projectId: number | null;
 	ownerUserId: string;
@@ -431,12 +440,20 @@ export interface TemplateSubtask {
 	position?: number;
 }
 
+export interface TemplateCustomField {
+	key: string;
+	name: string;
+	fieldType: CustomFieldType;
+}
+
 /** A task definition inside a template blueprint. */
 export interface TemplateTask {
 	title: string;
 	notes?: string | null;
 	priority: Priority;
 	labels: string[];
+	/** Portable custom field values keyed by field `key`. */
+	customFields?: CustomFieldValues;
 	/** The index of the blueprint column this task lands in, or null. */
 	columnIndex?: number | null;
 	/** Due date relative to the instantiation anchor (e.g. `+7d`), or null. */
@@ -448,7 +465,7 @@ export interface TemplateTask {
 export interface TemplateBlueprint {
 	columns: TemplateColumn[];
 	tasks: TemplateTask[];
-	enabledFields?: OptionalTaskField[];
+	customFields?: TemplateCustomField[];
 }
 
 /** A built-in gallery or custom template, in one canonical camelCase shape. */

@@ -28,8 +28,8 @@ interface TaskSeed {
   notes?: string | null;
   priority?: TemplateTask['priority'];
   labels?: string[];
-  /** An optional currency amount (stored as exact integer cents on the task). */
-  cost?: number | null;
+  /** Portable custom field values keyed by field `key` (e.g. `{ cost: 65 }`). */
+  customFields?: TemplateTask['customFields'];
   columnIndex?: number | null;
   dueOffsetDays?: number | null;
   subtasks?: Array<string | { title: string; position?: number }>;
@@ -42,7 +42,7 @@ function task(seed: TaskSeed): TemplateTask {
     notes: seed.notes ?? null,
     priority: seed.priority ?? 'normal',
     labels: seed.labels ?? [],
-    cost: seed.cost ?? null,
+    customFields: seed.customFields ?? {},
     columnIndex: seed.columnIndex ?? null,
     dueOffsetDays: seed.dueOffsetDays ?? null,
     subtasks: (seed.subtasks ?? []).map((sub, index) =>
@@ -63,7 +63,7 @@ interface TemplateSeed {
   color: TemplateRecord['color'];
   defaultView?: 'list' | 'board';
   sortMode?: TemplateRecord['sortMode'];
-  enabledFields?: TemplateBlueprint['enabledFields'];
+  customFields?: TemplateBlueprint['customFields'];
   columns?: TemplateColumn[];
   tasks: TaskSeed[];
 }
@@ -72,7 +72,7 @@ function builtin(seed: TemplateSeed): TemplateRecord {
   const blueprint: TemplateBlueprint = {
     columns: seed.columns ?? [],
     tasks: seed.tasks.map(task),
-    enabledFields: seed.enabledFields ?? [],
+    customFields: seed.customFields ?? [],
   };
   return {
     id: seed.id,
@@ -653,7 +653,7 @@ export const BUILTIN_TEMPLATES: TemplateRecord[] = [
     color: 'accent',
     defaultView: 'board',
     sortMode: 'label',
-    enabledFields: ['cost'],
+    customFields: [{ key: 'cost', name: 'Cost', fieldType: 'currency' }],
     columns: [
       { title: 'Proposed', position: 0, role: 'default' },
       { title: 'Accepted', position: 1, role: 'default' },
@@ -666,7 +666,7 @@ export const BUILTIN_TEMPLATES: TemplateRecord[] = [
         notes:
           'Warm, dimmable light for late reading. Comes in oak or walnut — she likes walnut. Reviews praise the build quality.',
         labels: ['for:Mom', 'store:Local'],
-        cost: 65,
+        customFields: { cost: 65 },
         columnIndex: 0,
         subtasks: ['Check the shade color', 'Compare two finishes'],
       },
@@ -675,7 +675,7 @@ export const BUILTIN_TEMPLATES: TemplateRecord[] = [
         notes:
           '10L vest with soft flasks for weekend runs. He is between a medium and a large — order both and return one.',
         labels: ['for:Alex', 'store:Amazon'],
-        cost: 120,
+        customFields: { cost: 120 },
         columnIndex: 1,
         subtasks: ['Confirm the size chart', 'Check the return window'],
       },
@@ -684,14 +684,14 @@ export const BUILTIN_TEMPLATES: TemplateRecord[] = [
         notes:
           'A cooperative game the whole family can play in under an hour. See the rulebook: https://example.com/games/coop-kit',
         labels: ['for:Family', 'store:Local'],
-        cost: 45,
+        customFields: { cost: 45 },
         columnIndex: 0,
       },
       {
         title: 'Espresso bean subscription',
         notes: 'A three-month bag subscription. She already owns a grinder, so beans only.',
         labels: ['for:Grandma', 'store:Online'],
-        cost: 54,
+        customFields: { cost: 54 },
         columnIndex: 0,
       },
     ],

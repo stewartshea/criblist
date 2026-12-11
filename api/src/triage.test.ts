@@ -124,6 +124,24 @@ describe('board triage, feedback & spending summaries', () => {
     B.token = join.body.token;
     B.familyId = join.body.familyId;
 
+    // Create a household custom field ("Cost", currency) in Settings, then attach
+    // it to the Gift Research project. Other projects do NOT have it attached.
+    const costField = await req('POST', '/api/v1/custom-fields', {
+      token: A.token,
+      body: { name: 'Cost', fieldType: 'currency', visibility: 'family' },
+    });
+    expect(costField.status).toBe(201);
+    created.costFieldId = costField.body.customField.id;
+    expect(costField.body.customField.key).toBe('cost');
+
+    // A private custom field owned by A (invisible to B, cannot attach to family projects).
+    const privField = await req('POST', '/api/v1/custom-fields', {
+      token: A.token,
+      body: { name: 'Secret Budget', fieldType: 'currency', visibility: 'private' },
+    });
+    expect(privField.status).toBe(201);
+    created.privateFieldId = privField.body.customField.id;
+
     // A family gift board with an explicit completion and rejected lane.
     const project = await req('POST', '/api/v1/projects', {
       token: A.token,
@@ -132,6 +150,7 @@ describe('board triage, feedback & spending summaries', () => {
         visibility: 'family',
         defaultView: 'board',
         sortMode: 'label',
+        customFieldIds: [created.costFieldId],
         columns: [
           { title: 'Proposed', role: 'default', position: 0 },
           { title: 'Accepted', role: 'default', position: 1 },
@@ -140,6 +159,7 @@ describe('board triage, feedback & spending summaries', () => {
         ],
       },
     });
+    expect(project.status).toBe(201);
     created.projectId = project.body.project.id;
     created.proposedId = await columnIdByTitle(created.projectId, 'Proposed');
     created.acceptedId = await columnIdByTitle(created.projectId, 'Accepted');
@@ -153,12 +173,13 @@ describe('board triage, feedback & spending summaries', () => {
         projectId: created.projectId,
         columnId: created.proposedId,
         labels: ['for:Mom', 'store:Local'],
-        cost: 65,
+        customFields: { [String(created.costFieldId)]: 65 },
         notes: 'Warm dimmable light. See https://example.com/lamp for details.',
       },
     });
+    expect(lamp.status).toBe(201);
     created.lampId = lamp.body.task.id;
-    expect(lamp.body.task.cost).toBe(65);
+    expect(lamp.body.task.customFields[String(created.costFieldId)]).toBe(65);
 
     const vest = await req('POST', '/api/v1/tasks', {
       token: A.token,
@@ -167,10 +188,12 @@ describe('board triage, feedback & spending summaries', () => {
         projectId: created.projectId,
         columnId: created.acceptedId,
         labels: ['for:Alex', 'store:Amazon'],
-        cost: 120.5,
+        customFields: { cost: 120.5 },
       },
     });
+    expect(vest.status).toBe(201);
     created.vestId = vest.body.task.id;
+    expect(vest.body.task.customFields[String(created.costFieldId)]).toBe(120.5);
 
     // A private project + task, invisible to B.
     const priv = await req('POST', '/api/v1/projects', {
@@ -201,7 +224,7 @@ describe('board triage, feedback & spending summaries', () => {
     const lamp = boot.body.tasks.find((t: any) => t.id === created.lampId);
     expect(lamp.commentCount).toBe(0);
     expect(lamp.latestComment).toBe(null);
-    expect(lamp.cost).toBe(65);
+    expect(lamp.customFields[String(created.costFieldId)]).toBe(65);
     expect(lamp.labels).not.toContain('price:$65');
   });
 
@@ -335,7 +358,7 @@ describe('board triage, feedback & spending summaries', () => {
     expect(payload.comments.length).toBeGreaterThanOrEqual(2);
     expect(payload.counts.comments).toBe(payload.comments.length);
     const exportedLamp = payload.tasks.find((t: any) => t.id === created.lampId);
-    expect(exportedLamp.cost).toBe(65);
+    expect(exportedLamp.customFields[String(created.costFieldId)]).toBe(65);
 
     const restored = await req('POST', `/api/v1/families/${A.familyId}/restore`, {
       token: A.token,
@@ -349,7 +372,44 @@ describe('board triage, feedback & spending summaries', () => {
     expect(project.columns.find((c: any) => c.title === 'Purchased').role).toBe('done');
     const lamp = boot.body.tasks.find((t: any) => t.id === created.lampId);
     expect(lamp.commentCount).toBe(payload.comments.filter((c: any) => c.taskId === created.lampId).length);
-    expect(lamp.cost).toBe(65);
+    expect(lamp.customFields[String(created.costFieldId)]).toBe(65);
+  });
+
+  it('enforces custom field privacy and rejects attaching private fields to family containers', async () => {
+    // B does not see A's private custom field.
+    const bootB = await req('GET', '/api/v1/bootstrap', { token: B.token });
+    expect(bootB.body.customFields.find((f: any) => f.id === created.privateFieldId)).toBeUndefined();
+    expect(bootB.body.customFields.find((f: any) => f.id === created.costFieldId)).toBeTruthy();
+
+    // Attaching a private custom field to a family project is rejected (400).
+    const bad = await req('PATCH', `/api/v1/projects/${created.projectId}`, {
+      token: A.token,
+      body: { customFieldIds: [created.costFieldId, created.privateFieldId] },
+    });
+    expect(bad.status).toBe(400);
+
+    // Deleting a custom field cleans up container attachments and task values.
+    const tmp = await req('POST', '/api/v1/custom-fields', {
+      token: A.token,
+      body: { name: 'Store', fieldType: 'text', visibility: 'family' },
+    });
+    expect(tmp.status).toBe(201);
+    const tmpId = tmp.body.customField.id;
+    await req('PATCH', `/api/v1/projects/${created.projectId}`, {
+      token: A.token,
+      body: { customFieldIds: [created.costFieldId, tmpId] },
+    });
+    await req('PATCH', `/api/v1/tasks/${created.lampId}`, {
+      token: A.token,
+      body: { customFields: { [String(tmpId)]: 'Local Shop' } },
+    });
+    const del = await req('DELETE', `/api/v1/custom-fields/${tmpId}`, { token: A.token });
+    expect(del.status).toBe(200);
+    const afterBoot = await req('GET', '/api/v1/bootstrap', { token: A.token });
+    const proj = afterBoot.body.projects.find((p: any) => p.id === created.projectId);
+    expect(proj.customFieldIds).toEqual([created.costFieldId]);
+    const lamp = afterBoot.body.tasks.find((t: any) => t.id === created.lampId);
+    expect(lamp.customFields[String(tmpId)]).toBeUndefined();
   });
 
   it('filters comments out of a non-owner export for private tasks', async () => {
@@ -377,10 +437,11 @@ describe('board triage, feedback & spending summaries', () => {
     const roleByTitle = Object.fromEntries(inst.body.container.columns.map((c: any) => [c.title, c.role]));
     expect(roleByTitle.Purchased).toBe('done');
     expect(roleByTitle.Rejected).toBe('rejected');
-    // The illustrative cards carry the for:/store: convention and a numeric cost.
+    // The illustrative cards carry the for:/store: convention and a custom Cost field.
+    expect(inst.body.container.customFieldIds).toContain(created.costFieldId);
     const momGift = inst.body.tasks.find((t: any) => t.labels.includes('for:Mom'));
     expect(momGift).toBeTruthy();
-    expect(momGift.cost).toBe(65);
+    expect(momGift.customFields[String(created.costFieldId)]).toBe(65);
     expect(momGift.labels).not.toContain('price:$65');
   });
 
@@ -400,6 +461,10 @@ describe('board triage, feedback & spending summaries', () => {
       const names = (res.body.result.tools as Array<{ name: string }>).map((t) => t.name);
       expect(names).toEqual(
         expect.arrayContaining([
+          'list_custom_fields',
+          'create_custom_field',
+          'update_custom_field',
+          'delete_custom_field',
           'list_task_comments',
           'add_task_comment',
           'manage_columns',
@@ -501,13 +566,14 @@ describe('board triage, feedback & spending summaries', () => {
       expect(withComments.tasks[0].comments.length).toBeGreaterThanOrEqual(2);
     });
 
-    it('summarizes per-column and per-facet spend from exact cost with missing-metadata flags', async () => {
+    it('summarizes per-column and per-facet spend from attached currency custom field with missing-metadata flags', async () => {
       const summary = await callTool(token, 'summarize_container', {
         kind: 'project',
         container_id: created.projectId,
         facet_key: 'for',
       });
       expect(summary.facet_key).toBe('for');
+      expect(summary.sumField.key).toBe('cost');
       expect(summary.task_count).toBeGreaterThanOrEqual(2);
       // Purchased holds the $120.50 vest.
       expect(summary.byColumn.Purchased.total).toBe(120.5);
@@ -515,28 +581,28 @@ describe('board triage, feedback & spending summaries', () => {
       // Per-recipient rollup knows about Mom.
       expect(summary.byFacet.Mom).toBeTruthy();
       expect(summary.byFacet.Mom.Rejected.total).toBe(65);
-      expect(Array.isArray(summary.missingCostTaskIds)).toBe(true);
+      expect(Array.isArray(summary.missingFieldTaskIds)).toBe(true);
       expect(summary.recentFeedback.length).toBeGreaterThanOrEqual(1);
     });
 
-    it('sets and clears a task cost through MCP', async () => {
+    it('sets and clears custom field values through MCP by field name/key/id', async () => {
       const created2 = await callTool(token, 'create_task', {
         title: 'Bike helmet',
         project_id: created.projectId,
         column_id: created.proposedId,
         labels: ['for:Alex', 'store:Local'],
-        cost: 89.99,
+        custom_fields: { Cost: 89.99 },
       });
-      expect(created2.task.cost).toBe(89.99);
+      expect(created2.task.customFields[String(created.costFieldId)]).toBe(89.99);
 
       const cleared = await callTool(token, 'update_task', {
         task_id: created2.task.id,
-        cost: null,
+        custom_fields: { cost: null },
       });
-      expect(cleared.task.cost).toBe(null);
+      expect(cleared.task.customFields[String(created.costFieldId)]).toBeUndefined();
     });
 
-    it('enforces allowPrivate: a family-only token cannot see private containers', async () => {
+    it('enforces allowPrivate: a family-only token cannot see private containers or private custom fields', async () => {
       const hidden = await callTool(familyOnlyToken, 'summarize_container', {
         kind: 'project',
         container_id: created.privateProjectId,
@@ -547,42 +613,48 @@ describe('board triage, feedback & spending summaries', () => {
         task_id: created.privateTaskId,
       });
       expect(comments.isError).toBe(true);
+
+      const fields = await callTool(familyOnlyToken, 'list_custom_fields', {});
+      expect(fields.customFields.find((f: any) => f.id === created.privateFieldId)).toBeUndefined();
     });
 
-    it('supports opt-in enabled_fields on create_container, update_container, and list_containers', async () => {
+    it('creates, attaches, lists, and deletes custom fields through MCP', async () => {
+      const cf = await callTool(token, 'create_custom_field', {
+        name: 'Size',
+        field_type: 'text',
+        visibility: 'family',
+      });
+      expect(cf.customField.key).toBe('size');
+
       const plain = await callTool(token, 'create_container', {
         kind: 'project',
         title: 'Plain Project',
         visibility: 'family',
       });
-      expect(plain.container.enabledFields).toEqual([]);
+      expect(plain.container.customFieldIds).toEqual([]);
 
-      const enabled = await callTool(token, 'update_container', {
+      const attached = await callTool(token, 'update_container', {
         kind: 'project',
         container_id: plain.container.id,
-        enabled_fields: ['cost'],
+        custom_field_ids: [cf.customField.id],
       });
-      expect(enabled.container.enabledFields).toEqual(['cost']);
+      expect(attached.container.customFieldIds).toEqual([cf.customField.id]);
 
       const listed = await callTool(token, 'list_containers', { kind: 'project' });
       const found = listed.containers.find((c: any) => c.id === plain.container.id);
-      expect(found.enabledFields).toEqual(['cost']);
+      expect(found.customFieldIds).toEqual([cf.customField.id]);
 
-      const disabled = await callTool(token, 'update_container', {
-        kind: 'project',
-        container_id: plain.container.id,
-        enabled_fields: [],
-      });
-      expect(disabled.container.enabledFields).toEqual([]);
+      const del = await callTool(token, 'delete_custom_field', { field_id: cf.customField.id });
+      expect(del.deleted).toBe(cf.customField.id);
     });
 
-    it('instantiates builtin:gift-shopping-board with enabledFields: ["cost"] and snapshots it back', async () => {
+    it('instantiates builtin:gift-shopping-board with Cost custom field and snapshots it back', async () => {
       const inst = await req('POST', '/api/v1/templates/builtin%3Agift-shopping-board/instantiate', {
         token: A.token,
         body: { title: 'Gift Board Fields Check', visibility: 'private' },
       });
       expect(inst.status).toBe(201);
-      expect(inst.body.container.enabledFields).toEqual(['cost']);
+      expect(inst.body.container.customFieldIds).toContain(created.costFieldId);
 
       const saved = await req('POST', '/api/v1/templates/from-container', {
         token: A.token,
@@ -594,7 +666,9 @@ describe('board triage, feedback & spending summaries', () => {
         },
       });
       expect(saved.status).toBe(201);
-      expect(saved.body.template.blueprint.enabledFields).toEqual(['cost']);
+      expect(saved.body.template.blueprint.customFields).toEqual([
+        { key: 'cost', name: 'Cost', fieldType: 'currency' },
+      ]);
     });
 
     it('refuses writes from a read-only token', async () => {
@@ -648,6 +722,6 @@ describe('board triage, feedback & spending summaries', () => {
     const col = boot.body.columns.find((c: any) => c.id === 501);
     expect(col.role).toBe('default');
     const proj = boot.body.projects.find((p: any) => p.id === 500);
-    expect(proj.enabledFields).toEqual([]);
+    expect(proj.customFieldIds).toEqual([]);
   });
 });

@@ -50,6 +50,16 @@ export interface RouteColumn {
 
 export type SortMode = 'manual' | 'label' | 'due' | 'priority' | 'alpha';
 
+export interface RouteCustomField {
+  id: number;
+  key: string;
+  name: string;
+  fieldType: 'text' | 'number' | 'currency' | 'url' | 'date' | 'checkbox';
+  visibility: 'private' | 'family';
+  ownerUserId: string;
+  position: number;
+}
+
 export interface RouteContainer {
   id: number;
   title: string;
@@ -60,7 +70,7 @@ export interface RouteContainer {
   ownerUserId: string;
   defaultView: 'list' | 'board';
   sortMode?: SortMode;
-  enabledFields?: string[];
+  customFieldIds?: number[];
   projectId?: number | null;
   archivedAt?: string | null;
   position: number;
@@ -102,8 +112,8 @@ export interface RouteTask {
   myDayDate: string | null;
   dueDate: string | null;
   labels: string[];
-  /** Optional cost/price in decimal currency (exact integer cents on the server). */
-  cost?: number | null;
+  /** Custom field values keyed by stringified `custom_fields.id`. */
+  customFields?: Record<string, string | number | boolean | null>;
   completed: boolean;
   position: number;
   subtasks: RouteSubtask[];
@@ -129,6 +139,7 @@ export interface BootstrapData {
   user: { id: string; email: string; firstName: string; lastName: string } | null;
   family: { id: string; name?: string; code?: string };
   members: RouteMember[];
+  customFields?: RouteCustomField[];
   projects: RouteContainer[];
   lists: RouteContainer[];
   columns: RouteColumn[];

@@ -539,52 +539,62 @@ export const FAMILY_MIGRATIONS: Migration[] = [
     },
   },
   {
-    // Semantic column roles, the optional scalar cost, and the append-only task
-    // feedback thread.
+    // Semantic column roles, user-defined custom task fields, and the
+    // append-only task feedback thread.
     //
     // `board_columns.role` marks a lane as a *completion* lane ('done', e.g.
-    // Purchased) or a *rejected/archived* lane ('rejected'). It is what lets a
-    // board like Proposed → Accepted → Purchased → Rejected mark a card complete
-    // when it reaches Purchased while never treating a Rejected card as done.
+    // Purchased) or a *rejected/archived* lane ('rejected').
     //
-    // `tasks.cost_cents` is an exact integer-cents price (NULL when unset), so
-    // a scalar value like a price never pollutes the label namespace. It is the
-    // pattern for future optional per-task fields.
+    // `custom_fields` is the household/personal catalog of custom fields
+    // (defined in Settings, e.g. Cost [currency], Store [text], Product Link
+    // [url], Wrapped [checkbox]). Projects and lists opt into whichever custom
+    // fields they want via `custom_field_ids_json`, and tasks store values in
+    // `custom_fields_json` keyed by field id. Everyday lists stay uncluttered.
     //
     // `task_comments` is a separate decision-feedback thread, distinct from
-    // `tasks.notes` (which holds the shared research detail): an agent proposes,
-    // a human accepts/rejects with rationale, and the rationale is never
-    // overwritten by a later research update. A comment inherits the task's
-    // privacy, so it needs no `visibility` of its own — the route always joins
-    // it back to a visible task.
+    // `tasks.notes` (which holds the shared research detail), inheriting the
+    // parent task's visibility.
     //
-    // Guarded with `run` because SQLite has no ADD COLUMN IF NOT EXISTS: a file
-    // provisioned at v6 already carries the original columns and the adds must
-    // be a no-op rather than throw and block the open.
+    // Guarded with `run` because SQLite has no ADD COLUMN IF NOT EXISTS.
     version: 7,
-    name: 'family-task-comments-cost-and-column-roles',
+    name: 'family-custom-fields-comments-and-column-roles',
     run: (raw) => {
       const columnColumns = raw.pragma('table_info(board_columns)') as Array<{ name: string }>;
       if (!columnColumns.some((c) => c.name === 'role')) {
         raw.exec("ALTER TABLE board_columns ADD COLUMN role TEXT NOT NULL DEFAULT 'default'");
       }
 
-      const taskColumns = raw.pragma('table_info(tasks)') as Array<{ name: string }>;
-      if (!taskColumns.some((c) => c.name === 'cost_cents')) {
-        raw.exec('ALTER TABLE tasks ADD COLUMN cost_cents INTEGER');
-      }
-
       const projectColumns = raw.pragma('table_info(projects)') as Array<{ name: string }>;
-      if (!projectColumns.some((c) => c.name === 'enabled_fields_json')) {
-        raw.exec("ALTER TABLE projects ADD COLUMN enabled_fields_json TEXT NOT NULL DEFAULT '[]'");
+      if (!projectColumns.some((c) => c.name === 'custom_field_ids_json')) {
+        raw.exec("ALTER TABLE projects ADD COLUMN custom_field_ids_json TEXT NOT NULL DEFAULT '[]'");
       }
 
       const listColumns = raw.pragma('table_info(lists)') as Array<{ name: string }>;
-      if (!listColumns.some((c) => c.name === 'enabled_fields_json')) {
-        raw.exec("ALTER TABLE lists ADD COLUMN enabled_fields_json TEXT NOT NULL DEFAULT '[]'");
+      if (!listColumns.some((c) => c.name === 'custom_field_ids_json')) {
+        raw.exec("ALTER TABLE lists ADD COLUMN custom_field_ids_json TEXT NOT NULL DEFAULT '[]'");
+      }
+
+      const taskColumns = raw.pragma('table_info(tasks)') as Array<{ name: string }>;
+      if (!taskColumns.some((c) => c.name === 'custom_fields_json')) {
+        raw.exec("ALTER TABLE tasks ADD COLUMN custom_fields_json TEXT NOT NULL DEFAULT '{}'");
       }
 
       raw.exec(`
+        CREATE TABLE IF NOT EXISTS custom_fields (
+          id            INTEGER PRIMARY KEY AUTOINCREMENT,
+          key           TEXT NOT NULL,
+          name          TEXT NOT NULL,
+          field_type    TEXT NOT NULL DEFAULT 'text'
+                        CHECK (field_type IN ('text', 'number', 'currency', 'url', 'date', 'checkbox')),
+          visibility    TEXT NOT NULL DEFAULT 'family'
+                        CHECK (visibility IN ('private', 'family')),
+          owner_user_id TEXT NOT NULL,
+          position      INTEGER NOT NULL DEFAULT 0,
+          created_at    TEXT NOT NULL,
+          updated_at    TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_custom_fields_visibility ON custom_fields(visibility, owner_user_id);
+
         CREATE TABLE IF NOT EXISTS task_comments (
           id             INTEGER PRIMARY KEY AUTOINCREMENT,
           task_id        INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,

@@ -24,10 +24,12 @@ import type {
 	Column,
 	Container,
 	ContainerKind,
+	CustomField,
+	CustomFieldType,
+	CustomFieldValues,
 	Family,
 	InstantiateTemplateResponse,
 	Member,
-	OptionalTaskField,
 	Priority,
 	SortMode,
 	Subtask,
@@ -186,6 +188,7 @@ export interface BootstrapResponse {
 	user: (User & { emailVerified?: boolean }) | null;
 	family: Family;
 	members: Member[];
+	customFields?: CustomField[];
 	projects: RawContainer[];
 	lists: RawContainer[];
 	columns: Column[];
@@ -607,7 +610,7 @@ export interface ContainerCreate {
 	visibility?: Visibility;
 	defaultView?: ViewMode;
 	sortMode?: SortMode;
-	enabledFields?: OptionalTaskField[];
+	customFieldIds?: number[];
 	position?: number;
 	columns?: ColumnInput[];
 }
@@ -624,7 +627,7 @@ export interface ProjectUpdate {
 	visibility?: Visibility;
 	defaultView?: ViewMode;
 	sortMode?: SortMode;
-	enabledFields?: OptionalTaskField[];
+	customFieldIds?: number[];
 	position?: number;
 	archived?: boolean;
 }
@@ -640,11 +643,38 @@ export interface ListUpdate {
 	visibility?: Visibility;
 	defaultView?: ViewMode;
 	sortMode?: SortMode;
-	enabledFields?: OptionalTaskField[];
+	customFieldIds?: number[];
 	projectId?: number | null;
 	position?: number;
 	archived?: boolean;
 }
+
+// ---------------------------------------------------------------------------
+// Custom fields — user-defined task fields created in Settings
+// ---------------------------------------------------------------------------
+
+export interface CustomFieldCreate {
+	name: string;
+	fieldType: CustomFieldType;
+	visibility?: Visibility;
+	position?: number;
+}
+
+export interface CustomFieldUpdate {
+	name?: string;
+	fieldType?: CustomFieldType;
+	visibility?: Visibility;
+	position?: number;
+}
+
+export const customFieldsAPI = {
+	list: () => api.get<{ customFields: CustomField[] }>('/custom-fields').then((r) => r.data.customFields),
+	create: (body: CustomFieldCreate) =>
+		api.post<{ customField: CustomField }>('/custom-fields', body).then((r) => r.data.customField),
+	update: (id: number, body: CustomFieldUpdate) =>
+		api.patch<{ customField: CustomField }>(`/custom-fields/${id}`, body).then((r) => r.data.customField),
+	remove: (id: number) => api.delete<{ message: string }>(`/custom-fields/${id}`).then((r) => r.data)
+};
 
 export const projectsAPI = {
 	create: (body: ProjectCreate) =>
@@ -699,7 +729,7 @@ export interface TaskCreate {
 	dueDate?: string | null;
 	recurrenceRule?: string | null;
 	labels?: string[];
-	cost?: number | null;
+	customFields?: CustomFieldValues;
 	position?: number;
 }
 
@@ -714,7 +744,7 @@ export interface TaskUpdate {
 	dueDate?: string | null;
 	recurrenceRule?: string | null;
 	labels?: string[];
-	cost?: number | null;
+	customFields?: CustomFieldValues;
 	completed?: boolean;
 	position?: number;
 	listId?: number | null;

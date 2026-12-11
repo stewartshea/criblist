@@ -158,6 +158,54 @@ export function parseLabelFacet(label: string): LabelFacet | null {
 }
 
 /**
+ * Format a custom field value for compact display on cards and rows.
+ * Returns an empty string when unset (or false for a checkbox).
+ */
+export function formatCustomFieldValue(
+	fieldType: 'text' | 'number' | 'currency' | 'url' | 'date' | 'checkbox',
+	value: string | number | boolean | null | undefined,
+	fieldName?: string
+): string {
+	if (value === null || value === undefined || value === '') return '';
+	switch (fieldType) {
+		case 'currency':
+			return typeof value === 'number' ? formatCost(value) : formatCost(Number(value));
+		case 'number':
+			return typeof value === 'number' ? String(value) : String(value).trim();
+		case 'checkbox':
+			return value === true ? (fieldName ? `✓ ${fieldName}` : 'Yes') : '';
+		case 'date':
+			return typeof value === 'string' ? formatDue(value) || value : '';
+		case 'url': {
+			const s = String(value).trim();
+			try {
+				const u = new URL(s);
+				if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
+				return u.hostname.replace(/^www\./, '');
+			} catch {
+				return '';
+			}
+		}
+		default:
+			return String(value).trim();
+	}
+}
+
+/** Validate that a string is a safe http(s) URL, returning its normalized href or null. */
+export function safeHttpUrl(value: unknown): string | null {
+	if (typeof value !== 'string') return null;
+	const trimmed = value.trim();
+	if (!trimmed) return null;
+	try {
+		const url = new URL(trimmed);
+		if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+		return url.href;
+	} catch {
+		return null;
+	}
+}
+
+/**
  * Format a task's optional `cost` as currency: `$65` for a whole amount,
  * `$49.99` otherwise. Empty string when unset, so callers can skip rendering.
  */

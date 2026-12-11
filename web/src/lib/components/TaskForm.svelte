@@ -10,6 +10,7 @@
 		columnsFor,
 		commentActions,
 		containerOf,
+		customFieldsForTask,
 		labelsForContainer,
 		subtaskActions,
 		taskActions
@@ -23,9 +24,10 @@
 		normalizeLabel,
 		parseDate,
 		PRIORITY_LABEL,
-		PRIORITY_ORDER
+		PRIORITY_ORDER,
+		safeHttpUrl
 	} from '$lib/format';
-	import { todayIso, type LabelOption, type Priority } from '$lib/types';
+	import { todayIso, type CustomField, type LabelOption, type Priority } from '$lib/types';
 	import LabelCombobox from './LabelCombobox.svelte';
 
 	export let taskId: number | null = null;
@@ -47,18 +49,17 @@
 	// safe links extracted from its notes.
 	$: comments = task ? ($appStore.comments[task.id] ?? []) : [];
 	$: noteLinks = extractSafeUrls(notes);
-	// Optional task fields only render when enabled on the task's container —
-	// or if the task already carries a saved value (so existing data stays editable).
-	$: showCostField =
-		(container?.enabledFields ?? []).includes('cost') ||
-		(task?.cost !== null && task?.cost !== undefined);
+	// Render only the custom fields attached to this task's container (plus any
+	// field that already holds a saved value on the task).
+	$: taskCustomFields = task ? customFieldsForTask($appStore, task, container) : [];
 
 	let lastId = 0;
 	let title = '';
 	let notes = '';
 	let newStep = '';
 	let newComment = '';
-	let costText = '';
+	/** Local string drafts for text/number/currency/url/date custom fields. */
+	let fieldDrafts: Record<string, string> = {};
 
 	$: if (task && task.id !== lastId) {
 		lastId = task.id;
@@ -66,7 +67,12 @@
 		notes = task.notes ?? '';
 		newStep = '';
 		newComment = '';
-		costText = task.cost === null || task.cost === undefined ? '' : String(task.cost);
+		fieldDrafts = {};
+		for (const [k, v] of Object.entries(task.customFields ?? {})) {
+			if (v !== null && v !== undefined && typeof v !== 'boolean') {
+				fieldDrafts[k] = String(v);
+			}
+		}
 		if (task.id > 0) void commentActions.load(task.id);
 	}
 
@@ -135,22 +141,57 @@
 			labels: task.labels.filter((l) => normalizeLabel(l) !== normalizeLabel(name))
 		});
 	}
-	function saveCost() {
-		if (!task) return;
-		const raw = costText.trim();
-		if (raw === '') {
-			if (task.cost !== null && task.cost !== undefined) void taskActions.update(task.id, { cost: null });
-			return;
-		}
-		const value = Number(raw);
-		if (!Number.isFinite(value) || value < 0) {
-			costText = task.cost === null || task.cost === undefined ? '' : String(task.cost);
-			return;
-		}
-		const rounded = Math.round(value * 100) / 100;
-		if (rounded !== task.cost) void taskActions.update(task.id, { cost: rounded });
+	function draftFor(field: CustomField): string {
+		const k = String(field.id);
+		if (k in fieldDrafts) return fieldDrafts[k];
+		const v = task?.customFields?.[k];
+		return v === null || v === undefined || typeof v === 'boolean' ? '' : String(v);
 	}
-	function onCostKeydown(event: KeyboardEvent) {
+	function setDraft(field: CustomField, value: string) {
+		fieldDrafts = { ...fieldDrafts, [String(field.id)]: value };
+	}
+	function saveCustomField(field: CustomField) {
+		if (!task) return;
+		const k = String(field.id);
+		const raw = (fieldDrafts[k] ?? '').trim();
+		const prev = task.customFields?.[k];
+
+		if (raw === '') {
+			if (prev !== undefined && prev !== null) {
+				void taskActions.update(task.id, { customFields: { [k]: null } });
+			}
+			return;
+		}
+		if (field.fieldType === 'currency' || field.fieldType === 'number') {
+			const n = Number(raw);
+			if (!Number.isFinite(n) || (field.fieldType === 'currency' && n < 0)) {
+				fieldDrafts = { ...fieldDrafts, [k]: prev === undefined || prev === null ? '' : String(prev) };
+				return;
+			}
+			const next = field.fieldType === 'currency' ? Math.round(n * 100) / 100 : n;
+			if (next !== prev) void taskActions.update(task.id, { customFields: { [k]: next } });
+			return;
+		}
+		if (field.fieldType === 'url') {
+			const safe = safeHttpUrl(raw);
+			if (!safe) {
+				fieldDrafts = { ...fieldDrafts, [k]: prev === undefined || prev === null ? '' : String(prev) };
+				return;
+			}
+			if (safe !== prev) void taskActions.update(task.id, { customFields: { [k]: safe } });
+			return;
+		}
+		if (raw !== prev) {
+			void taskActions.update(task.id, { customFields: { [k]: raw } });
+		}
+	}
+	function toggleCustomCheckbox(field: CustomField) {
+		if (!task) return;
+		const k = String(field.id);
+		const next = task.customFields?.[k] !== true;
+		void taskActions.update(task.id, { customFields: { [k]: next } });
+	}
+	function onFieldKeydown(event: KeyboardEvent) {
 		if (event.key === 'Enter') {
 			event.preventDefault();
 			(event.currentTarget as HTMLInputElement).blur();
@@ -349,24 +390,113 @@
 			{/if}
 		</div>
 
-		{#if showCostField}
-			<div>
-				<label class={fieldLabel} for="task-cost">Cost</label>
-				<div class="relative">
-					<span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-ink-soft">$</span>
-					<input
-						id="task-cost"
-						type="number"
-						min="0"
-						step="0.01"
-						inputmode="decimal"
-						class="{control} pl-7 tabular-nums"
-						placeholder="Optional, e.g. 49.99"
-						bind:value={costText}
-						on:blur={saveCost}
-						on:keydown={onCostKeydown}
-					/>
-				</div>
+		{#if taskCustomFields.length > 0}
+			<div class="space-y-3">
+				{#each taskCustomFields as cf (cf.id)}
+					{@const k = String(cf.id)}
+					{@const val = task.customFields?.[k]}
+					{#if cf.fieldType === 'checkbox'}
+						<label class="flex min-h-[44px] cursor-pointer items-center gap-3 rounded-xl border border-line-soft bg-surface px-3 py-2 hover:border-line">
+							<input
+								type="checkbox"
+								class="h-4 w-4 rounded border-line text-primary focus:ring-accent"
+								checked={val === true}
+								on:change={() => toggleCustomCheckbox(cf)}
+							/>
+							<span class="text-sm font-semibold text-ink">{cf.name}</span>
+						</label>
+					{:else if cf.fieldType === 'currency'}
+						<div>
+							<label class={fieldLabel} for="task-cf-{cf.id}">{cf.name}</label>
+							<div class="relative">
+								<span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-ink-soft">$</span>
+								<input
+									id="task-cf-{cf.id}"
+									type="number"
+									min="0"
+									step="0.01"
+									inputmode="decimal"
+									class="{control} pl-7 tabular-nums"
+									placeholder="0.00"
+									value={draftFor(cf)}
+									on:input={(e) => setDraft(cf, e.currentTarget.value)}
+									on:blur={() => saveCustomField(cf)}
+									on:keydown={onFieldKeydown}
+								/>
+							</div>
+						</div>
+					{:else if cf.fieldType === 'number'}
+						<div>
+							<label class={fieldLabel} for="task-cf-{cf.id}">{cf.name}</label>
+							<input
+								id="task-cf-{cf.id}"
+								type="number"
+								step="any"
+								inputmode="decimal"
+								class="{control} tabular-nums"
+								placeholder="Enter a number…"
+								value={draftFor(cf)}
+								on:input={(e) => setDraft(cf, e.currentTarget.value)}
+								on:blur={() => saveCustomField(cf)}
+								on:keydown={onFieldKeydown}
+							/>
+						</div>
+					{:else if cf.fieldType === 'date'}
+						<div>
+							<label class={fieldLabel} for="task-cf-{cf.id}">{cf.name}</label>
+							<input
+								id="task-cf-{cf.id}"
+								type="date"
+								class={control}
+								value={draftFor(cf)}
+								on:change={(e) => {
+									setDraft(cf, e.currentTarget.value);
+									saveCustomField(cf);
+								}}
+							/>
+						</div>
+					{:else if cf.fieldType === 'url'}
+						{@const safeUrl = safeHttpUrl(val)}
+						<div>
+							<label class={fieldLabel} for="task-cf-{cf.id}">{cf.name}</label>
+							<input
+								id="task-cf-{cf.id}"
+								type="url"
+								class={control}
+								placeholder="https://…"
+								value={draftFor(cf)}
+								on:input={(e) => setDraft(cf, e.currentTarget.value)}
+								on:blur={() => saveCustomField(cf)}
+								on:keydown={onFieldKeydown}
+							/>
+							{#if safeUrl}
+								<a
+									href={safeUrl}
+									target="_blank"
+									rel="noopener noreferrer"
+									class="mt-1.5 inline-flex h-8 items-center gap-1.5 rounded-full border border-line-soft bg-surface px-3 text-xs font-semibold text-link hover:underline"
+								>
+									<Link2 size={12} strokeWidth={2.4} />
+									<span class="max-w-[14rem] truncate">{safeUrl}</span>
+								</a>
+							{/if}
+						</div>
+					{:else}
+						<div>
+							<label class={fieldLabel} for="task-cf-{cf.id}">{cf.name}</label>
+							<input
+								id="task-cf-{cf.id}"
+								type="text"
+								class={control}
+								placeholder="Add {cf.name.toLowerCase()}…"
+								value={draftFor(cf)}
+								on:input={(e) => setDraft(cf, e.currentTarget.value)}
+								on:blur={() => saveCustomField(cf)}
+								on:keydown={onFieldKeydown}
+							/>
+						</div>
+					{/if}
+				{/each}
 			</div>
 		{/if}
 
