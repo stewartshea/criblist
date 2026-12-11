@@ -3,12 +3,13 @@
 	import { browser } from '$app/environment';
 	import { goto } from '$app/navigation';
 	import { familiesAPI, flushOutbox, refreshOutboxCount, outboxCount, mcpTokensAPI, calendarsAPI } from '$lib/api';
-	import { appStore, loadApp, resetApp } from '$lib/stores/app';
+	import { appStore, customFieldActions, loadApp, resetApp } from '$lib/stores/app';
 	import { calendarActions } from '$lib/stores/calendar';
 	import { authActions } from '$lib/stores/auth';
 	import { notify, warn, fail } from '$lib/stores/feedback';
 	import ThemePicker from '$lib/components/ThemePicker.svelte';
 	import AdminPanel from '$lib/components/AdminPanel.svelte';
+	import SegmentedControl from '$lib/components/SegmentedControl.svelte';
 	import {
 		Copy,
 		LogOut,
@@ -26,15 +27,25 @@
 		Link2,
 		BookOpen,
 		Bug,
-		LifeBuoy
+		LifeBuoy,
+		SlidersHorizontal,
+		Lock,
+		Users,
+		Pencil,
+		X
 	} from 'lucide-svelte';
 	import { DOCS_URL, SUPPORT_URL, SECURITY_URL } from '$lib/links';
 	import type { Invitation, McpToken } from '$lib/api';
-	import type {
-		CalendarFeedView,
-		CalendarShareMode,
-		CalendarTokenScope,
-		CalendarTokenSummary
+	import {
+		CUSTOM_FIELD_TYPES,
+		CUSTOM_FIELD_TYPE_LABEL,
+		type CalendarFeedView,
+		type CalendarShareMode,
+		type CalendarTokenScope,
+		type CalendarTokenSummary,
+		type CustomField,
+		type CustomFieldType,
+		type Visibility
 	} from '$lib/types';
 
 	let invitations: Invitation[] = [];
@@ -388,6 +399,91 @@
 	$: memberCount = $appStore.members.length;
 	$: isPlatformAdmin = $appStore.user?.isPlatformAdmin ?? false;
 
+	// ── Custom task fields ──────────────────────────────────────────────────
+	const STARTER_CUSTOM_FIELDS: Array<{ name: string; fieldType: CustomFieldType }> = [
+		{ name: 'Cost', fieldType: 'currency' },
+		{ name: 'Product Link', fieldType: 'url' },
+		{ name: 'Store', fieldType: 'text' },
+		{ name: 'Size', fieldType: 'text' }
+	];
+
+	let newFieldName = '';
+	let newFieldType: CustomFieldType = 'text';
+	let newFieldVisibility: Visibility = 'family';
+	let creatingField = false;
+	let editingFieldId: number | null = null;
+	let editFieldName = '';
+
+	$: customFields = $appStore.customFields;
+
+	function setNewFieldVisibility(v: string) {
+		newFieldVisibility = v as Visibility;
+	}
+
+	function fieldUsageCount(fieldId: number): number {
+		return $appStore.containers.filter(
+			(c) => !c.archivedAt && !c.deletedAt && (c.customFieldIds ?? []).includes(fieldId)
+		).length;
+	}
+
+	async function createField(event: SubmitEvent) {
+		event.preventDefault();
+		const name = newFieldName.trim();
+		if (!name || creatingField) return;
+		creatingField = true;
+		try {
+			const created = await customFieldActions.create({
+				name,
+				fieldType: newFieldType,
+				visibility: newFieldVisibility
+			});
+			if (created) {
+				newFieldName = '';
+				newFieldType = 'text';
+			}
+		} finally {
+			creatingField = false;
+		}
+	}
+
+	async function quickAddField(preset: { name: string; fieldType: CustomFieldType }) {
+		if (creatingField) return;
+		creatingField = true;
+		try {
+			await customFieldActions.create({
+				name: preset.name,
+				fieldType: preset.fieldType,
+				visibility: newFieldVisibility
+			});
+		} finally {
+			creatingField = false;
+		}
+	}
+
+	function startRenameField(f: CustomField) {
+		editingFieldId = f.id;
+		editFieldName = f.name;
+	}
+
+	async function saveRenameField(event: SubmitEvent, id: number) {
+		event.preventDefault();
+		const clean = editFieldName.trim();
+		if (!clean) return;
+		await customFieldActions.update(id, { name: clean });
+		editingFieldId = null;
+	}
+
+	async function deleteField(f: CustomField) {
+		if (!browser) return;
+		const used = fieldUsageCount(f.id);
+		const msg =
+			used > 0
+				? `Delete “${f.name}”? It is attached to ${used} ${used === 1 ? 'project/list' : 'projects/lists'} and all saved values will be removed.`
+				: `Delete custom field “${f.name}”?`;
+		if (!window.confirm(msg)) return;
+		await customFieldActions.remove(f.id);
+	}
+
 	async function loadInvitations() {
 		try {
 			invitations = await familiesAPI.invitations();
@@ -644,6 +740,158 @@
 				<ThemePicker variant="surface" />
 			</div>
 		</div>
+	</section>
+
+	<section class={card} id="custom-fields">
+		<h2 class="mb-1 flex items-center gap-2 font-display text-lg font-semibold text-ink">
+			<SlidersHorizontal size={18} strokeWidth={2.4} /> Custom task fields
+		</h2>
+		<p class="mb-4 text-sm text-ink-soft">
+			Create reusable fields like Cost, Store, Size, or Product Link. Fields stay off by default — attach them
+			only to the projects or lists that need them in each project&rsquo;s settings.
+		</p>
+
+		<form class="space-y-3 rounded-xl border border-line-soft bg-surface2/40 p-3.5" on:submit={createField}>
+			<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+				<div>
+					<label class={label} for="cf-name">Field name</label>
+					<input
+						id="cf-name"
+						class={field}
+						type="text"
+						maxlength="60"
+						bind:value={newFieldName}
+						placeholder="e.g. Cost, Store, Size, Warranty"
+						autocomplete="off"
+					/>
+				</div>
+				<div>
+					<label class={label} for="cf-type">Type</label>
+					<select id="cf-type" class={field} bind:value={newFieldType}>
+						{#each CUSTOM_FIELD_TYPES as t (t)}
+							<option value={t}>{CUSTOM_FIELD_TYPE_LABEL[t]}</option>
+						{/each}
+					</select>
+				</div>
+			</div>
+
+			<div class="flex flex-col gap-2 sm:flex-row sm:items-end">
+				<div class="flex-1">
+					<p class={label}>Visibility</p>
+					<SegmentedControl
+						full
+						ariaLabel="Custom field visibility"
+						value={newFieldVisibility}
+						options={[
+							{ value: 'family', label: 'Family', icon: Users },
+							{ value: 'private', label: 'Private', icon: Lock }
+						]}
+						onChange={setNewFieldVisibility}
+					/>
+				</div>
+				<button
+					type="submit"
+					class="inline-flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-primary px-4 text-sm font-semibold text-on-primary disabled:opacity-50"
+					disabled={creatingField || !newFieldName.trim()}
+				>
+					<Plus size={16} strokeWidth={2.6} /> {creatingField ? 'Adding…' : 'Add field'}
+				</button>
+			</div>
+		</form>
+
+		{#if customFields.length > 0}
+			<ul class="mt-4 space-y-2">
+				{#each customFields as cf (cf.id)}
+					{@const used = fieldUsageCount(cf.id)}
+					<li class="rounded-xl border border-line-soft bg-surface px-3 py-2.5">
+						{#if editingFieldId === cf.id}
+							<form class="flex items-center gap-2" on:submit={(e) => saveRenameField(e, cf.id)}>
+								<input
+									class="h-10 min-w-0 flex-1 rounded-lg border border-line bg-surface px-2.5 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-accent"
+									bind:value={editFieldName}
+									maxlength="60"
+									aria-label="Rename custom field"
+								/>
+								<button
+									type="submit"
+									class="h-10 rounded-lg bg-primary px-3 text-xs font-semibold text-on-primary disabled:opacity-50"
+									disabled={!editFieldName.trim()}
+								>
+									Save
+								</button>
+								<button
+									type="button"
+									class="flex h-10 w-10 items-center justify-center rounded-lg text-ink-soft hover:bg-surface2 hover:text-ink"
+									aria-label="Cancel"
+									on:click={() => (editingFieldId = null)}
+								>
+									<X size={16} strokeWidth={2.4} />
+								</button>
+							</form>
+						{:else}
+							<div class="flex items-center gap-2.5">
+								<div class="min-w-0 flex-1">
+									<div class="flex flex-wrap items-center gap-1.5">
+										<span class="truncate text-sm font-semibold text-ink">{cf.name}</span>
+										<span class="rounded-full bg-surface2 px-2 py-0.5 text-[11px] font-semibold text-ink-soft">
+											{CUSTOM_FIELD_TYPE_LABEL[cf.fieldType]}
+										</span>
+										<span class="inline-flex items-center gap-1 rounded-full bg-surface2 px-2 py-0.5 text-[11px] font-semibold text-ink-soft">
+											{#if cf.visibility === 'private'}
+												<Lock size={10} strokeWidth={2.4} /> Private
+											{:else}
+												<Users size={10} strokeWidth={2.4} /> Family
+											{/if}
+										</span>
+									</div>
+									<p class="mt-0.5 text-xs text-ink-soft">
+										{#if used > 0}
+											Attached to {used} {used === 1 ? 'project/list' : 'projects/lists'}
+										{:else}
+											Not attached to any project or list yet
+										{/if}
+									</p>
+								</div>
+								<button
+									type="button"
+									class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-ink-soft hover:bg-surface2 hover:text-ink"
+									aria-label="Rename {cf.name}"
+									on:click={() => startRenameField(cf)}
+								>
+									<Pencil size={15} strokeWidth={2.2} />
+								</button>
+								<button
+									type="button"
+									class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-ink-soft hover:bg-danger hover:text-danger-text"
+									aria-label="Delete {cf.name}"
+									on:click={() => deleteField(cf)}
+								>
+									<Trash2 size={15} strokeWidth={2.2} />
+								</button>
+							</div>
+						{/if}
+					</li>
+				{/each}
+			</ul>
+		{:else}
+			<div class="mt-4 rounded-xl border border-dashed border-line-soft p-3.5">
+				<p class="text-xs font-semibold text-ink-soft">No custom fields yet. Quick-add a common one or create your own above:</p>
+				<div class="mt-2 flex flex-wrap gap-1.5">
+					{#each STARTER_CUSTOM_FIELDS as preset (preset.name)}
+						<button
+							type="button"
+							class="inline-flex h-9 items-center gap-1.5 rounded-full border border-line-soft bg-surface px-3 text-xs font-semibold text-ink hover:border-line hover:bg-surface2 disabled:opacity-50"
+							disabled={creatingField}
+							on:click={() => quickAddField(preset)}
+						>
+							<Plus size={12} strokeWidth={2.6} />
+							{preset.name}
+							<span class="text-ink-soft">({CUSTOM_FIELD_TYPE_LABEL[preset.fieldType]})</span>
+						</button>
+					{/each}
+				</div>
+			</div>
+		{/if}
 	</section>
 
 	<section class={card}>

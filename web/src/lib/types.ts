@@ -15,6 +15,44 @@ export type Priority = 'low' | 'normal' | 'high' | 'urgent';
 /** A persisted container (list/project) ordering. `manual` is the position order. */
 export type SortMode = 'manual' | 'label' | 'due' | 'priority' | 'alpha';
 
+/**
+ * Supported value types for user-defined custom task fields.
+ * Users create custom fields in Settings (e.g. Cost [currency], Store [text],
+ * Product Link [url], Wrapped [checkbox]) and attach them per project/list.
+ */
+export const CUSTOM_FIELD_TYPES = ['text', 'number', 'currency', 'url', 'date', 'checkbox'] as const;
+export type CustomFieldType = (typeof CUSTOM_FIELD_TYPES)[number];
+export type CustomFieldValue = string | number | boolean | null;
+export type CustomFieldValues = Record<string, CustomFieldValue>;
+
+export const CUSTOM_FIELD_TYPE_LABEL: Record<CustomFieldType, string> = {
+	text: 'Text',
+	number: 'Number',
+	currency: 'Currency ($)',
+	url: 'Link (URL)',
+	date: 'Date',
+	checkbox: 'Checkbox'
+};
+
+export interface CustomField {
+	id: number;
+	key: string;
+	name: string;
+	fieldType: CustomFieldType;
+	visibility: Visibility;
+	ownerUserId: string;
+	position: number;
+	createdAt?: string | null;
+	updatedAt?: string | null;
+}
+
+/**
+ * The semantic role of a Kanban column. `done` marks a completion lane (e.g.
+ * Purchased); `rejected` marks a lane that never completes a card (e.g.
+ * Rejected); `default` falls back to the column title.
+ */
+export type ColumnRole = 'default' | 'done' | 'rejected';
+
 export type SmartView = 'my_day' | 'starred' | 'inbox' | 'assigned' | 'upcoming';
 
 export interface User {
@@ -232,6 +270,8 @@ export interface Column {
 	title: string;
 	color?: string | null;
 	wipLimit?: number | null;
+	/** The lane's semantic role (see `ColumnRole`). */
+	role?: ColumnRole;
 	position: number;
 	createdAt?: string | null;
 	/** Set only on optimistic rows that have not reached the server yet. */
@@ -246,6 +286,31 @@ export interface Subtask {
 	position: number;
 	createdAt?: string | null;
 	_pending?: boolean;
+}
+
+/** One entry in a task's append-only feedback / decision thread. */
+export interface TaskComment {
+	id: number;
+	taskId: number;
+	authorUserId: string | null;
+	authorName: string | null;
+	authorKind: 'user' | 'agent';
+	body: string;
+	transition: string | null;
+	createdAt: string | null;
+	/** Set only on optimistic rows that have not reached the server yet. */
+	_pending?: boolean;
+}
+
+/** A candidate option in the type-ahead label combobox. */
+export interface LabelOption {
+	/** Canonical label text (used for facet parsing and the default color). */
+	label: string;
+	/** The value passed to onSelect; defaults to `label`. */
+	value?: string;
+	/** Optional dot class override; defaults to the label's hashed color. */
+	dot?: string;
+	count?: number;
 }
 
 export interface Task {
@@ -269,6 +334,8 @@ export interface Task {
 	dueDate: string | null;
 	recurrenceRule: string | null;
 	labels: string[];
+	/** Custom field values keyed by stringified `custom_fields.id`. */
+	customFields?: CustomFieldValues;
 	completed: boolean;
 	completedAt: string | null;
 	completedByUserId: string | null;
@@ -278,6 +345,10 @@ export interface Task {
 	subtasks: Subtask[];
 	subtaskCount: number;
 	completedSubtaskCount: number;
+	/** Number of feedback comments on the task (from the bootstrap snapshot). */
+	commentCount?: number;
+	/** The most recent feedback comment, or null (from the bootstrap snapshot). */
+	latestComment?: TaskComment | null;
 	/** Optimistic rows render dimmed until the server confirms them. */
 	_pending?: boolean;
 }
@@ -293,6 +364,8 @@ export interface Container {
 	defaultView: ViewMode;
 	/** The persisted ordering everyone in the household sees. */
 	sortMode: SortMode;
+	/** Custom field IDs enabled on this container (see `appStore.customFields`). */
+	customFieldIds?: number[];
 	/** For lists nested inside a project; null for a top-level list. */
 	projectId: number | null;
 	ownerUserId: string;
@@ -356,6 +429,8 @@ export interface TemplateColumn {
 	title: string;
 	color?: string | null;
 	wipLimit?: number | null;
+	/** The lane's semantic role; `default` when omitted. */
+	role?: ColumnRole;
 	position?: number;
 }
 
@@ -365,12 +440,20 @@ export interface TemplateSubtask {
 	position?: number;
 }
 
+export interface TemplateCustomField {
+	key: string;
+	name: string;
+	fieldType: CustomFieldType;
+}
+
 /** A task definition inside a template blueprint. */
 export interface TemplateTask {
 	title: string;
 	notes?: string | null;
 	priority: Priority;
 	labels: string[];
+	/** Portable custom field values keyed by field `key`. */
+	customFields?: CustomFieldValues;
 	/** The index of the blueprint column this task lands in, or null. */
 	columnIndex?: number | null;
 	/** Due date relative to the instantiation anchor (e.g. `+7d`), or null. */
@@ -382,6 +465,7 @@ export interface TemplateTask {
 export interface TemplateBlueprint {
 	columns: TemplateColumn[];
 	tasks: TemplateTask[];
+	customFields?: TemplateCustomField[];
 }
 
 /** A built-in gallery or custom template, in one canonical camelCase shape. */

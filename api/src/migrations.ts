@@ -538,4 +538,75 @@ export const FAMILY_MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    // Semantic column roles, user-defined custom task fields, and the
+    // append-only task feedback thread.
+    //
+    // `board_columns.role` marks a lane as a *completion* lane ('done', e.g.
+    // Purchased) or a *rejected/archived* lane ('rejected').
+    //
+    // `custom_fields` is the household/personal catalog of custom fields
+    // (defined in Settings, e.g. Cost [currency], Store [text], Product Link
+    // [url], Wrapped [checkbox]). Projects and lists opt into whichever custom
+    // fields they want via `custom_field_ids_json`, and tasks store values in
+    // `custom_fields_json` keyed by field id. Everyday lists stay uncluttered.
+    //
+    // `task_comments` is a separate decision-feedback thread, distinct from
+    // `tasks.notes` (which holds the shared research detail), inheriting the
+    // parent task's visibility.
+    //
+    // Guarded with `run` because SQLite has no ADD COLUMN IF NOT EXISTS.
+    version: 7,
+    name: 'family-custom-fields-comments-and-column-roles',
+    run: (raw) => {
+      const columnColumns = raw.pragma('table_info(board_columns)') as Array<{ name: string }>;
+      if (!columnColumns.some((c) => c.name === 'role')) {
+        raw.exec("ALTER TABLE board_columns ADD COLUMN role TEXT NOT NULL DEFAULT 'default'");
+      }
+
+      const projectColumns = raw.pragma('table_info(projects)') as Array<{ name: string }>;
+      if (!projectColumns.some((c) => c.name === 'custom_field_ids_json')) {
+        raw.exec("ALTER TABLE projects ADD COLUMN custom_field_ids_json TEXT NOT NULL DEFAULT '[]'");
+      }
+
+      const listColumns = raw.pragma('table_info(lists)') as Array<{ name: string }>;
+      if (!listColumns.some((c) => c.name === 'custom_field_ids_json')) {
+        raw.exec("ALTER TABLE lists ADD COLUMN custom_field_ids_json TEXT NOT NULL DEFAULT '[]'");
+      }
+
+      const taskColumns = raw.pragma('table_info(tasks)') as Array<{ name: string }>;
+      if (!taskColumns.some((c) => c.name === 'custom_fields_json')) {
+        raw.exec("ALTER TABLE tasks ADD COLUMN custom_fields_json TEXT NOT NULL DEFAULT '{}'");
+      }
+
+      raw.exec(`
+        CREATE TABLE IF NOT EXISTS custom_fields (
+          id            INTEGER PRIMARY KEY AUTOINCREMENT,
+          key           TEXT NOT NULL,
+          name          TEXT NOT NULL,
+          field_type    TEXT NOT NULL DEFAULT 'text'
+                        CHECK (field_type IN ('text', 'number', 'currency', 'url', 'date', 'checkbox')),
+          visibility    TEXT NOT NULL DEFAULT 'family'
+                        CHECK (visibility IN ('private', 'family')),
+          owner_user_id TEXT NOT NULL,
+          position      INTEGER NOT NULL DEFAULT 0,
+          created_at    TEXT NOT NULL,
+          updated_at    TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_custom_fields_visibility ON custom_fields(visibility, owner_user_id);
+
+        CREATE TABLE IF NOT EXISTS task_comments (
+          id             INTEGER PRIMARY KEY AUTOINCREMENT,
+          task_id        INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+          author_user_id TEXT NOT NULL,
+          author_name    TEXT NOT NULL,
+          author_kind    TEXT NOT NULL DEFAULT 'user' CHECK (author_kind IN ('user', 'agent')),
+          body           TEXT NOT NULL,
+          transition     TEXT,
+          created_at     TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_task_comments_task ON task_comments(task_id, created_at);
+      `);
+    },
+  },
 ];

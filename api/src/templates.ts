@@ -18,19 +18,27 @@
 import { z } from 'zod';
 import type { SqliteFacade } from './db-core';
 import {
+  CUSTOM_FIELD_TYPES,
   DEFAULT_LIST_COLUMNS,
   DEFAULT_PROJECT_COLUMNS,
+  coerceCustomFieldValue,
+  columnRoleFrom,
   columnShape,
   createList,
   createProject,
   createSubtask,
   createTask,
+  customFieldShape,
   isoNow,
   listShape,
+  normalizeCustomFieldIds,
+  normalizeCustomFieldValues,
   projectShape,
+  slugifyFieldKey,
   subtaskShape,
   taskShape,
   type ColumnInput,
+  type CustomFieldValues,
   type SortMode,
   type Visibility,
 } from './workspace-core';
@@ -46,6 +54,8 @@ export const templateColumnSchema = z.object({
   color: z.string().nullish(),
   wipLimit: z.number().int().positive().nullish(),
   position: z.number().int().optional(),
+  /** The lane's semantic role: a completion or rejected lane, or `default`. */
+  role: z.enum(['default', 'done', 'rejected']).optional(),
 });
 
 export const templateSubtaskSchema = z.object({
@@ -53,11 +63,21 @@ export const templateSubtaskSchema = z.object({
   position: z.number().int().optional(),
 });
 
+export const templateCustomFieldSchema = z.object({
+  key: z.string().trim().min(1).max(60),
+  name: z.string().trim().min(1).max(60),
+  fieldType: z.enum(CUSTOM_FIELD_TYPES).default('text'),
+});
+
+const templateFieldValueSchema = z.union([z.string(), z.number(), z.boolean(), z.null()]);
+
 export const templateTaskSchema = z.object({
   title: z.string().trim().min(1).max(500),
   notes: z.string().max(10000).nullish(),
   priority: z.enum(['low', 'normal', 'high', 'urgent']).default('normal'),
   labels: z.array(z.string().trim().min(1).max(60)).default([]),
+  /** Portable custom field values keyed by field `key` (e.g. `{ cost: 65 }`). */
+  customFields: z.record(templateFieldValueSchema).default({}),
   columnIndex: z.number().int().min(0).nullish(),
   dueOffsetDays: z.number().int().min(-365).max(3650).nullish(),
   subtasks: z.array(templateSubtaskSchema).default([]),
@@ -66,8 +86,11 @@ export const templateTaskSchema = z.object({
 export const templateBlueprintSchema = z.object({
   columns: z.array(templateColumnSchema).default([]),
   tasks: z.array(templateTaskSchema).default([]),
+  /** Portable custom field definitions attached to containers stamped from this template. */
+  customFields: z.array(templateCustomFieldSchema).default([]),
 });
 
+export type TemplateCustomField = z.infer<typeof templateCustomFieldSchema>;
 export type TemplateColumn = z.infer<typeof templateColumnSchema>;
 export type TemplateSubtask = z.infer<typeof templateSubtaskSchema>;
 export type TemplateTask = z.infer<typeof templateTaskSchema>;
@@ -152,7 +175,7 @@ export function parseBlueprint(raw: unknown): TemplateBlueprint {
     }
   }
   const parsed = templateBlueprintSchema.safeParse(value ?? {});
-  return parsed.success ? parsed.data : { columns: [], tasks: [] };
+  return parsed.success ? parsed.data : { columns: [], tasks: [], customFields: [] };
 }
 
 /**
@@ -381,7 +404,7 @@ export async function createCustomTemplate(
   const visibility: Visibility = input.visibility ?? 'family';
   const defaultView = input.defaultView ?? seed.defaultView ?? (kind === 'project' ? 'board' : 'list');
   const sortMode = input.sortMode ?? seed.sortMode ?? 'manual';
-  const blueprint = parseBlueprint(input.blueprint ?? seed.blueprint ?? { columns: [], tasks: [] });
+  const blueprint = parseBlueprint(input.blueprint ?? seed.blueprint ?? { columns: [], tasks: [], customFields: [] });
 
   const now = isoNow();
   const res = await db.execute({
@@ -603,6 +626,7 @@ export async function instantiateTemplate(
           title: column.title,
           color: column.color ?? null,
           wipLimit: column.wipLimit ?? null,
+          role: column.role ?? 'default',
           position: column.position ?? index,
         }))
       : template.kind === 'project'
@@ -610,6 +634,60 @@ export async function instantiateTemplate(
         : [...DEFAULT_LIST_COLUMNS];
 
   return db.transaction(async () => {
+    // Ensure every custom field declared by the blueprint exists and is usable
+    // at `visibility`: reuse a matching visible field when compatible, else
+    // create a new one inside this transaction.
+    const fieldIdByKey = new Map<string, { id: number; fieldType: TemplateCustomField['fieldType'] }>();
+    const attachedFieldIds: number[] = [];
+    if (blueprint.customFields.length > 0) {
+      const existingRes = await db.execute({
+        sql: `SELECT * FROM custom_fields
+              WHERE (visibility = 'family' OR owner_user_id = ?)
+              ORDER BY position, id`,
+        args: [userId],
+      });
+      const existing = existingRes.rows.map((r) => customFieldShape(r));
+      const allKeysRes = await db.execute({ sql: 'SELECT key FROM custom_fields', args: [] });
+      const usedKeys = new Set(allKeysRes.rows.map((r: any) => String(r.key).toLowerCase()));
+      const now = isoNow();
+
+      for (const spec of blueprint.customFields) {
+        const wantedKey = slugifyFieldKey(spec.key || spec.name);
+        const match = existing.find(
+          (f) =>
+            f.key.toLowerCase() === wantedKey &&
+            f.fieldType === spec.fieldType &&
+            (visibility === 'private' || f.visibility === 'family'),
+        );
+        if (match) {
+          fieldIdByKey.set(spec.key.toLowerCase(), { id: match.id, fieldType: match.fieldType });
+          attachedFieldIds.push(match.id);
+          continue;
+        }
+        let finalKey = wantedKey;
+        if (usedKeys.has(finalKey)) {
+          for (let i = 2; i < 1000; i += 1) {
+            const candidate = `${wantedKey}_${i}`;
+            if (!usedKeys.has(candidate)) {
+              finalKey = candidate;
+              break;
+            }
+          }
+        }
+        usedKeys.add(finalKey);
+        const ins = await db.execute({
+          sql: `INSERT INTO custom_fields (key, name, field_type, visibility, owner_user_id, position, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          args: [finalKey, spec.name, spec.fieldType, visibility, userId, attachedFieldIds.length, now, now],
+        });
+        const newId = ins.lastInsertRowid;
+        fieldIdByKey.set(spec.key.toLowerCase(), { id: newId, fieldType: spec.fieldType });
+        attachedFieldIds.push(newId);
+      }
+    }
+
+    const customFieldIds = normalizeCustomFieldIds(attachedFieldIds);
+
     const containerId =
       template.kind === 'project'
         ? await createProject(db, {
@@ -621,6 +699,7 @@ export async function instantiateTemplate(
             ownerUserId: userId,
             defaultView: template.defaultView,
             sortMode: template.sortMode,
+            customFieldIds,
             columns,
             sourceTemplateId,
           })
@@ -632,6 +711,7 @@ export async function instantiateTemplate(
             ownerUserId: userId,
             defaultView: template.defaultView,
             sortMode: template.sortMode,
+            customFieldIds,
             columns,
             sourceTemplateId,
           });
@@ -653,6 +733,15 @@ export async function instantiateTemplate(
         anchorDate && task.dueOffsetDays !== null && task.dueOffsetDays !== undefined
           ? addDaysToIsoDate(anchorDate, task.dueOffsetDays)
           : null;
+      const mappedCustomFields: CustomFieldValues = {};
+      for (const [k, rawVal] of Object.entries(task.customFields ?? {})) {
+        const def = fieldIdByKey.get(k.toLowerCase());
+        if (!def) continue;
+        const coerced = coerceCustomFieldValue(def.fieldType, rawVal);
+        if (coerced.ok && coerced.value !== null) {
+          mappedCustomFields[String(def.id)] = coerced.value;
+        }
+      }
       const taskId = await createTask(db, {
         title: task.title,
         listId: template.kind === 'list' ? containerId : null,
@@ -663,6 +752,7 @@ export async function instantiateTemplate(
         ownerUserId: userId,
         priority: task.priority,
         labels: task.labels,
+        customFields: mappedCustomFields,
         dueDate,
         completed: false,
         position,
@@ -749,6 +839,7 @@ export async function extractBlueprintFromContainer(
       title: String(row.title),
       color: row.color ?? null,
       wipLimit: row.wip_limit === null || row.wip_limit === undefined ? null : Number(row.wip_limit),
+      role: columnRoleFrom(row.role),
       position: index,
     };
   });
@@ -774,20 +865,68 @@ export async function extractBlueprintFromContainer(
     subtasksByTask.set(taskId, arr);
   }
 
-  const tasks: TemplateTask[] = taskRes.rows.map((row: any) => ({
-    title: String(row.title),
-    notes: row.notes ?? null,
-    priority: normalizePriority(row.priority),
-    labels: parseLabels(row.labels_json),
-    columnIndex:
-      row.column_id === null || row.column_id === undefined
-        ? null
-        : columnIndexById.get(Number(row.column_id)) ?? null,
-    dueOffsetDays: null,
-    subtasks: subtasksByTask.get(Number(row.id)) ?? [],
-  }));
+  // Snapshot attached custom fields into portable `{ key, name, fieldType }`
+  // definitions. A family template never snapshots private custom fields.
+  const fieldRes = await db.execute({
+    sql: `SELECT * FROM custom_fields
+          WHERE (visibility = 'family' OR owner_user_id = ?)
+          ORDER BY position, id`,
+    args: [userId],
+  });
+  const visibleFields = fieldRes.rows
+    .map((r) => customFieldShape(r))
+    .filter((f) => targetVisibility === 'private' || f.visibility === 'family');
+  const visibleFieldById = new Map(visibleFields.map((f) => [f.id, f]));
+  const containerFieldIds = normalizeCustomFieldIds(container.customFieldIds);
+  const blueprintCustomFields: TemplateCustomField[] = [];
+  const snapshotKeyById = new Map<string, string>();
+  for (const id of containerFieldIds) {
+    const def = visibleFieldById.get(id);
+    if (!def) continue;
+    blueprintCustomFields.push({ key: def.key, name: def.name, fieldType: def.fieldType });
+    snapshotKeyById.set(String(def.id), def.key);
+  }
 
-  return { container, blueprint: { columns, tasks } };
+  const tasks: TemplateTask[] = taskRes.rows.map((row: any) => {
+    const rawValues = normalizeCustomFieldValues(
+      typeof row.custom_fields_json === 'string'
+        ? (() => {
+            try {
+              return JSON.parse(row.custom_fields_json);
+            } catch {
+              return {};
+            }
+          })()
+        : row.custom_fields_json,
+    );
+    const portableValues: CustomFieldValues = {};
+    for (const [idKey, val] of Object.entries(rawValues)) {
+      const portableKey = snapshotKeyById.get(idKey);
+      if (portableKey) portableValues[portableKey] = val;
+    }
+    return {
+      title: String(row.title),
+      notes: row.notes ?? null,
+      priority: normalizePriority(row.priority),
+      labels: parseLabels(row.labels_json),
+      customFields: portableValues,
+      columnIndex:
+        row.column_id === null || row.column_id === undefined
+          ? null
+          : columnIndexById.get(Number(row.column_id)) ?? null,
+      dueOffsetDays: null,
+      subtasks: subtasksByTask.get(Number(row.id)) ?? [],
+    };
+  });
+
+  return {
+    container,
+    blueprint: {
+      columns,
+      tasks,
+      customFields: blueprintCustomFields,
+    },
+  };
 }
 
 export interface BlueprintDiff {

@@ -4,9 +4,10 @@
 	import { Plus, X, ListChecks, KanbanSquare, Lock, Users, LayoutTemplate } from 'lucide-svelte';
 	import { goto } from '$app/navigation';
 	import { uiStore, uiActions } from '$lib/stores/ui';
-	import { containerActions } from '$lib/stores/app';
+	import { appStore, containerActions } from '$lib/stores/app';
 	import { CONTAINER_ICON_OPTIONS } from '$lib/icons';
 	import {
+		CUSTOM_FIELD_TYPE_LABEL,
 		DEFAULT_LIST_COLUMNS,
 		DEFAULT_PROJECT_COLUMNS,
 		type ContainerKind,
@@ -35,10 +36,22 @@
 	let color: string | null = null;
 	let defaultView: ViewMode = 'list';
 	let columns: string[] = [...DEFAULT_LIST_COLUMNS];
+	let customFieldIds: number[] = [];
 	let creating = false;
 
 	let lastOpen = false;
 	let lastKind: ContainerKind | null = null;
+
+	// A family container can only attach family-shared custom fields.
+	$: compatibleFields = $appStore.customFields.filter(
+		(f) => visibility === 'private' || f.visibility === 'family'
+	);
+	$: {
+		const valid = new Set(compatibleFields.map((f) => f.id));
+		if (customFieldIds.some((id) => !valid.has(id))) {
+			customFieldIds = customFieldIds.filter((id) => valid.has(id));
+		}
+	}
 
 	function reset() {
 		kind = $uiStore.createDefaults.kind;
@@ -48,7 +61,14 @@
 		defaultView = kind === 'project' ? 'board' : 'list';
 		icon = kind === 'project' ? 'kanban' : 'list-checks';
 		columns = [...(kind === 'project' ? DEFAULT_PROJECT_COLUMNS : DEFAULT_LIST_COLUMNS)];
+		customFieldIds = [];
 		lastKind = kind;
+	}
+
+	function toggleField(fieldId: number) {
+		customFieldIds = customFieldIds.includes(fieldId)
+			? customFieldIds.filter((id) => id !== fieldId)
+			: [...customFieldIds, fieldId];
 	}
 
 	// Re-initialise each time the modal opens from a fresh default.
@@ -99,6 +119,7 @@
 				color,
 				visibility,
 				defaultView,
+				customFieldIds,
 				columns: cleanColumns
 			});
 			if (created) uiActions.closeCreate();
@@ -247,6 +268,49 @@
 			>
 				<Plus size={15} strokeWidth={2.4} /> Add column
 			</button>
+		</div>
+
+		<div>
+			<div class="mb-1.5 flex items-center justify-between gap-2">
+				<p class="text-xs font-bold uppercase tracking-wide text-ink-soft">
+					Custom fields <span class="font-normal normal-case text-ink-soft">(optional)</span>
+				</p>
+				<a
+					href="/settings#custom-fields"
+					class="text-xs font-semibold text-link hover:underline"
+					on:click={() => uiActions.closeCreate()}
+				>
+					Create in Settings
+				</a>
+			</div>
+			{#if compatibleFields.length > 0}
+				<div class="space-y-1.5">
+					{#each compatibleFields as cf (cf.id)}
+						<label
+							class="flex min-h-[44px] cursor-pointer items-center gap-3 rounded-xl border border-line-soft bg-surface px-3 py-2 hover:border-line"
+						>
+							<input
+								type="checkbox"
+								class="h-4 w-4 shrink-0 rounded border-line text-primary focus:ring-accent"
+								checked={customFieldIds.includes(cf.id)}
+								on:change={() => toggleField(cf.id)}
+							/>
+							<span class="min-w-0 flex-1 truncate text-sm font-semibold text-ink">{cf.name}</span>
+							<span class="rounded-full bg-surface2 px-2 py-0.5 text-[11px] font-semibold text-ink-soft">
+								{CUSTOM_FIELD_TYPE_LABEL[cf.fieldType]}
+							</span>
+						</label>
+					{/each}
+				</div>
+			{:else}
+				<p class="rounded-xl border border-dashed border-line-soft px-3 py-2.5 text-xs text-ink-soft">
+					No custom fields yet. Define fields like Cost, Store, or Size in
+					<a href="/settings#custom-fields" class="font-semibold text-link hover:underline" on:click={() => uiActions.closeCreate()}>
+						Settings
+					</a>
+					to attach them here.
+				</p>
+			{/if}
 		</div>
 
 		<div class="flex justify-end gap-2 pt-1">

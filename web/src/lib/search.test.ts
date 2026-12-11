@@ -46,6 +46,7 @@ function task(overrides: Partial<Task> & { id: number; title: string }): Task {
 		dueDate: null,
 		recurrenceRule: null,
 		labels: [],
+		customFields: {},
 		completed: false,
 		completedAt: null,
 		completedByUserId: null,

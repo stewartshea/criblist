@@ -4,10 +4,15 @@
 // label matching is case-insensitive, multi-label tasks appear under each of
 // their labels, and every tie breaks by `position, id`.
 import type { SortMode, Task } from './types';
-import { canonicalLabel, distinctLabels, normalizeLabel } from './format';
+import { canonicalLabel, distinctLabels, normalizeLabel, parseLabelFacet } from './format';
 
 /** The sentinel filter key for tasks that carry no labels. */
 export const UNLABELED = '\u0000unlabeled';
+
+/** The facet key of a `key:value` label (lowercased), or null for a plain label. */
+export function labelFacetKey(label: string): string | null {
+	return parseLabelFacet(label)?.key ?? null;
+}
 
 /** The sort picker's human labels, in menu order. */
 export const SORT_MODE_LABELS: Record<SortMode, string> = {
@@ -118,12 +123,47 @@ export function groupTasksByLabel(tasks: Task[]): LabelGroups {
 	return { groups, unlabeled };
 }
 
-/** True when a task passes the active label filter (an empty filter passes all). */
+/**
+ * True when a task passes the active label filter (an empty filter passes all).
+ *
+ * Faceted semantics: plain labels (no `:`) are OR-matched among themselves —
+ * 100% backwards compatible with the multi-store Groceries workflow — while
+ * each `key:` forms its own group that is OR within (`for:Mom` + `for:Dad`) and
+ * AND across keys (`for:Mom` + `store:Amazon`). `Unlabeled` matches only tasks
+ * with no labels.
+ */
 export function taskMatchesLabels(task: Task, activeLabels: string[]): boolean {
 	if (activeLabels.length === 0) return true;
-	const labels = (task.labels ?? []).map(normalizeLabel);
-	if (labels.length === 0) return activeLabels.includes(UNLABELED);
-	return labels.some((label) => activeLabels.includes(label));
+	const labels = (task.labels ?? []).map(normalizeLabel).filter(Boolean);
+	const unlabeledActive = activeLabels.includes(UNLABELED);
+	if (labels.length === 0) return unlabeledActive;
+
+	const nonUnlabeled = activeLabels.filter((label) => label !== UNLABELED);
+	if (nonUnlabeled.length === 0) return false;
+
+	const present = new Set(labels);
+	const plain = new Set<string>();
+	const facets = new Map<string, Set<string>>();
+	for (const raw of nonUnlabeled) {
+		const clean = normalizeLabel(raw);
+		if (!clean) continue;
+		const facet = parseLabelFacet(clean);
+		if (!facet) {
+			plain.add(clean);
+		} else {
+			const set = facets.get(facet.key) ?? new Set<string>();
+			set.add(clean);
+			facets.set(facet.key, set);
+		}
+	}
+
+	// Plain labels are one OR group; each facet key is its own OR group; all
+	// groups must match.
+	if (plain.size > 0 && ![...plain].some((label) => present.has(label))) return false;
+	for (const values of facets.values()) {
+		if (![...values].some((label) => present.has(label))) return false;
+	}
+	return true;
 }
 
 export interface LabelFilterOption {

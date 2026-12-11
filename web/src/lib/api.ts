@@ -24,6 +24,9 @@ import type {
 	Column,
 	Container,
 	ContainerKind,
+	CustomField,
+	CustomFieldType,
+	CustomFieldValues,
 	Family,
 	InstantiateTemplateResponse,
 	Member,
@@ -32,6 +35,7 @@ import type {
 	Subtask,
 	SyncTemplateResponse,
 	Task,
+	TaskComment,
 	TemplateBlueprint,
 	TemplateRecord,
 	TemplatesListResponse,
@@ -184,6 +188,7 @@ export interface BootstrapResponse {
 	user: (User & { emailVerified?: boolean }) | null;
 	family: Family;
 	members: Member[];
+	customFields?: CustomField[];
 	projects: RawContainer[];
 	lists: RawContainer[];
 	columns: Column[];
@@ -257,6 +262,7 @@ export interface FamilyExportCounts {
 	columns: number;
 	tasks: number;
 	subtasks: number;
+	comments: number;
 }
 
 /** The JSON export/restore payload — see `api/src/family-export.ts`. */
@@ -273,6 +279,7 @@ export interface FamilyExport {
 	lists: unknown[];
 	columns: unknown[];
 	tasks: unknown[];
+	comments: unknown[];
 }
 
 export interface FamilyRestoreResult {
@@ -603,6 +610,7 @@ export interface ContainerCreate {
 	visibility?: Visibility;
 	defaultView?: ViewMode;
 	sortMode?: SortMode;
+	customFieldIds?: number[];
 	position?: number;
 	columns?: ColumnInput[];
 }
@@ -619,6 +627,7 @@ export interface ProjectUpdate {
 	visibility?: Visibility;
 	defaultView?: ViewMode;
 	sortMode?: SortMode;
+	customFieldIds?: number[];
 	position?: number;
 	archived?: boolean;
 }
@@ -634,10 +643,38 @@ export interface ListUpdate {
 	visibility?: Visibility;
 	defaultView?: ViewMode;
 	sortMode?: SortMode;
+	customFieldIds?: number[];
 	projectId?: number | null;
 	position?: number;
 	archived?: boolean;
 }
+
+// ---------------------------------------------------------------------------
+// Custom fields — user-defined task fields created in Settings
+// ---------------------------------------------------------------------------
+
+export interface CustomFieldCreate {
+	name: string;
+	fieldType: CustomFieldType;
+	visibility?: Visibility;
+	position?: number;
+}
+
+export interface CustomFieldUpdate {
+	name?: string;
+	fieldType?: CustomFieldType;
+	visibility?: Visibility;
+	position?: number;
+}
+
+export const customFieldsAPI = {
+	list: () => api.get<{ customFields: CustomField[] }>('/custom-fields').then((r) => r.data.customFields),
+	create: (body: CustomFieldCreate) =>
+		api.post<{ customField: CustomField }>('/custom-fields', body).then((r) => r.data.customField),
+	update: (id: number, body: CustomFieldUpdate) =>
+		api.patch<{ customField: CustomField }>(`/custom-fields/${id}`, body).then((r) => r.data.customField),
+	remove: (id: number) => api.delete<{ message: string }>(`/custom-fields/${id}`).then((r) => r.data)
+};
 
 export const projectsAPI = {
 	create: (body: ProjectCreate) =>
@@ -666,9 +703,10 @@ export const columnsAPI = {
 		title: string;
 		color?: string | null;
 		wipLimit?: number | null;
+		role?: Column['role'];
 		position?: number;
 	}) => api.post<{ column: Column }>('/columns', body).then((r) => r.data.column),
-	update: (id: number, body: Partial<Pick<Column, 'title' | 'position' | 'wipLimit' | 'color'>>) =>
+	update: (id: number, body: Partial<Pick<Column, 'title' | 'position' | 'wipLimit' | 'color' | 'role'>>) =>
 		api.patch<{ column: Column }>(`/columns/${id}`, body).then((r) => r.data.column),
 	remove: (id: number) => api.delete(`/columns/${id}`).then((r) => r.data)
 };
@@ -691,6 +729,7 @@ export interface TaskCreate {
 	dueDate?: string | null;
 	recurrenceRule?: string | null;
 	labels?: string[];
+	customFields?: CustomFieldValues;
 	position?: number;
 }
 
@@ -705,6 +744,7 @@ export interface TaskUpdate {
 	dueDate?: string | null;
 	recurrenceRule?: string | null;
 	labels?: string[];
+	customFields?: CustomFieldValues;
 	completed?: boolean;
 	position?: number;
 	listId?: number | null;
@@ -716,7 +756,13 @@ export const tasksAPI = {
 	create: (body: TaskCreate) => api.post<{ task: Task }>('/tasks', body).then((r) => r.data.task),
 	update: (id: number, body: TaskUpdate) =>
 		api.patch<{ task: Task }>(`/tasks/${id}`, body).then((r) => r.data.task),
-	remove: (id: number) => api.delete(`/tasks/${id}`).then((r) => r.data)
+	remove: (id: number) => api.delete(`/tasks/${id}`).then((r) => r.data),
+	comments: (taskId: number) =>
+		api.get<{ comments: TaskComment[] }>(`/tasks/${taskId}/comments`).then((r) => r.data.comments),
+	addComment: (taskId: number, body: { body: string; transition?: string | null; authorKind?: 'user' | 'agent' }) =>
+		api.post<{ comment: TaskComment }>(`/tasks/${taskId}/comments`, body).then((r) => r.data.comment),
+	removeComment: (commentId: number) =>
+		api.delete<{ message: string }>(`/comments/${commentId}`).then((r) => r.data)
 };
 
 // ---------------------------------------------------------------------------

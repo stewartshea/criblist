@@ -9,6 +9,7 @@ import {
 	amendQueuedCreate,
 	bootstrapAPI,
 	columnsAPI,
+	customFieldsAPI,
 	dropQueuedCreate,
 	enqueue,
 	isOffline,
@@ -18,19 +19,25 @@ import {
 	subtasksAPI,
 	tasksAPI,
 	type ContainerCreate,
+	type CustomFieldCreate,
+	type CustomFieldUpdate,
 	type ProjectUpdate,
 	type TaskCreate,
 	type TaskUpdate
 } from '$lib/api';
 import type {
 	Column,
+	ColumnRole,
 	Container,
+	CustomField,
+	CustomFieldValues,
 	Family,
 	InstantiateTemplateResponse,
 	Member,
 	SmartView,
 	Subtask,
 	Task,
+	TaskComment,
 	User
 } from '$lib/types';
 import {
@@ -39,7 +46,7 @@ import {
 	localId,
 	todayIso
 } from '$lib/types';
-import { distinctLabels } from '$lib/format';
+import { distinctLabels, isCompletionColumn, isRejectedColumn } from '$lib/format';
 import { fail, notify } from './feedback';
 import { uiActions } from './ui';
 import { resetCalendar } from './calendar';
@@ -51,8 +58,11 @@ export interface AppState {
 	user: User | null;
 	family: Family | null;
 	members: Member[];
+	customFields: CustomField[];
 	containers: Container[];
 	tasks: Task[];
+	/** Loaded feedback threads, keyed by task id (fetched on demand). */
+	comments: Record<number, TaskComment[]>;
 }
 
 const initialState: AppState = {
@@ -62,8 +72,10 @@ const initialState: AppState = {
 	user: null,
 	family: null,
 	members: [],
+	customFields: [],
 	containers: [],
-	tasks: []
+	tasks: [],
+	comments: {}
 };
 
 export const appStore = writable<AppState>(initialState);
@@ -93,6 +105,11 @@ function byPosition(a: { position: number }, b: { position: number }): number {
 	return a.position - b.position;
 }
 
+/** Chronological order for a feedback thread, tie-broken by id. */
+function byCommentTime(a: TaskComment, b: TaskComment): number {
+	return (a.createdAt ?? '').localeCompare(b.createdAt ?? '') || a.id - b.id;
+}
+
 function taskPatch(id: number, patch: Partial<Task>): void {
 	appStore.update((s) => ({
 		...s,
@@ -104,7 +121,31 @@ function replaceTask(id: number, saved: Task): void {
 	appStore.update((s) => ({
 		...s,
 		tasks: s.tasks.map((t) =>
-			t.id === id ? { ...saved, subtasks: saved.subtasks ?? t.subtasks ?? [] } : t
+			t.id === id
+				? {
+						...saved,
+						subtasks: saved.subtasks ?? t.subtasks ?? [],
+						commentCount: saved.commentCount ?? t.commentCount ?? 0,
+						latestComment: saved.latestComment ?? t.latestComment ?? null
+					}
+				: t
+		)
+	}));
+}
+
+/** Recompute a task's comment meta from its loaded thread. */
+function setTaskCommentsMeta(taskId: number, comments: TaskComment[]): void {
+	appStore.update((s) => ({
+		...s,
+		comments: { ...s.comments, [taskId]: comments },
+		tasks: s.tasks.map((t) =>
+			t.id === taskId
+				? {
+						...t,
+						commentCount: comments.length,
+						latestComment: comments.length > 0 ? comments[comments.length - 1] : null
+					}
+				: t
 		)
 	}));
 }
@@ -193,11 +234,19 @@ export function columnsFor(container: Container | null): Column[] {
 	}));
 }
 
-/** The "Done" lane: the column titled Done, else the last one. */
+/**
+ * The completion lane a card should land in when checked off: an explicit
+ * `done` role, a Done/Completed/Purchased title, else the last column — but
+ * never a rejected lane, so a board ending in `Rejected` does not falsely
+ * complete cards. Returns null when no safe completion lane exists.
+ */
 export function doneColumn(columns: Column[]): Column | null {
 	if (columns.length === 0) return null;
-	const named = columns.find((c) => c.title.trim().toLowerCase() === 'done');
-	return named ?? columns[columns.length - 1];
+	const completion = columns.find(isCompletionColumn);
+	if (completion) return completion;
+	const last = columns[columns.length - 1];
+	if (!last || isRejectedColumn(last)) return null;
+	return last;
 }
 
 export function tasksForContainer(state: AppState, container: Container): Task[] {
@@ -316,8 +365,12 @@ export async function loadApp(): Promise<void> {
 			user: data.user ?? null,
 			family: data.family ?? null,
 			members: data.members ?? [],
+			customFields: (data.customFields ?? []).slice().sort(byPosition),
 			containers,
-			tasks
+			tasks,
+			// Keep any feedback threads already loaded so an open sheet's thread
+			// survives a background resync.
+			comments: get(appStore).comments
 		});
 	} catch (err) {
 		appStore.update((s) => ({
@@ -345,6 +398,18 @@ export async function syncApp(): Promise<void> {
 // Task mutations
 // ---------------------------------------------------------------------------
 
+function mergeCustomFields(
+	current: CustomFieldValues | undefined,
+	patch: CustomFieldValues
+): CustomFieldValues {
+	const next: CustomFieldValues = { ...(current ?? {}) };
+	for (const [k, v] of Object.entries(patch)) {
+		if (v === null || v === undefined || v === '') delete next[k];
+		else next[k] = v;
+	}
+	return next;
+}
+
 function applyLocal(task: Task, patch: TaskUpdate, state: AppState): Task {
 	const next: Task = { ...task };
 	if (patch.title !== undefined) next.title = patch.title;
@@ -357,6 +422,9 @@ function applyLocal(task: Task, patch: TaskUpdate, state: AppState): Task {
 	if (patch.dueDate !== undefined) next.dueDate = patch.dueDate ?? null;
 	if (patch.recurrenceRule !== undefined) next.recurrenceRule = patch.recurrenceRule ?? null;
 	if (patch.labels !== undefined) next.labels = patch.labels;
+	if (patch.customFields !== undefined) {
+		next.customFields = mergeCustomFields(task.customFields, patch.customFields);
+	}
 	if (patch.position !== undefined) next.position = patch.position;
 	if (patch.listId !== undefined) next.listId = patch.listId ?? null;
 	if (patch.projectId !== undefined) next.projectId = patch.projectId ?? null;
@@ -395,6 +463,7 @@ export const taskActions = {
 			dueDate: input.dueDate ?? null,
 			recurrenceRule: input.recurrenceRule ?? null,
 			labels: input.labels ?? [],
+			customFields: input.customFields ?? {},
 			completed: false,
 			completedAt: null,
 			completedByUserId: null,
@@ -519,13 +588,33 @@ export const taskActions = {
 		const task = state.tasks.find((t) => t.id === id);
 		if (!task) return;
 		const columns = columnsFor(containerOf(state, task));
-		const done = doneColumn(columns);
+		const target = columns.find((c) => c.id === columnId) ?? null;
 		const patch: TaskUpdate = { columnId, position };
-		if (done) {
-			if (done.id === columnId) patch.completed = true;
-			else if (task.completed) patch.completed = false;
+		if (target && isRejectedColumn(target)) {
+			// A rejected lane never completes a card.
+			patch.completed = false;
+		} else if (target && isCompletionColumn(target)) {
+			patch.completed = true;
+		} else if (task.completed) {
+			// Moving out of a completion lane reopens the card.
+			patch.completed = false;
 		}
 		await taskActions.update(id, patch);
+	},
+
+	/** Move a card and optionally attach a feedback note in one step. */
+	async triage(id: number, columnId: number, position: number, note?: string | null): Promise<void> {
+		const state = get(appStore);
+		const task = state.tasks.find((t) => t.id === id);
+		if (task) {
+			const columns = columnsFor(containerOf(state, task));
+			const from = columns.find((c) => c.id === task.columnId)?.title ?? 'Unknown';
+			const to = columns.find((c) => c.id === columnId)?.title ?? 'Unknown';
+			await taskActions.move(id, columnId, position);
+			if (note && note.trim()) {
+				await commentActions.add(id, note, { transition: `${from} → ${to}` });
+			}
+		}
 	}
 };
 
@@ -596,6 +685,84 @@ export const subtaskActions = {
 		} catch (err) {
 			if (hasResponse(err)) fail(errorMessage(err, 'Could not delete the step.'));
 			else enqueue({ op: 'subtask.delete', id: subtaskId });
+		}
+	}
+};
+
+// ---------------------------------------------------------------------------
+// Comment mutations — the task feedback thread (loaded on demand)
+// ---------------------------------------------------------------------------
+
+export const commentActions = {
+	/** Fetch and cache a task's full thread (skips a not-yet-saved task). */
+	async load(taskId: number): Promise<void> {
+		if (taskId < 0 || isOffline()) return;
+		try {
+			const comments = (await tasksAPI.comments(taskId)).slice().sort(byCommentTime);
+			setTaskCommentsMeta(taskId, comments);
+		} catch {
+			/* leave any existing thread in place */
+		}
+	},
+
+	async add(
+		taskId: number,
+		body: string,
+		opts: { transition?: string | null; authorKind?: 'user' | 'agent' } = {}
+	): Promise<void> {
+		const clean = body.trim();
+		if (!clean) return;
+		const state = get(appStore);
+		const existing = state.comments[taskId] ?? [];
+		const tempId = localId();
+		const optimistic: TaskComment = {
+			id: tempId,
+			taskId,
+			authorUserId: state.user?.id ?? null,
+			authorName: state.user
+				? `${state.user.firstName} ${state.user.lastName}`.trim()
+				: null,
+			authorKind: opts.authorKind ?? 'user',
+			body: clean,
+			transition: opts.transition ?? null,
+			createdAt: new Date().toISOString(),
+			_pending: true
+		};
+		setTaskCommentsMeta(taskId, [...existing, optimistic]);
+
+		if (isOffline()) {
+			setTaskCommentsMeta(taskId, existing);
+			fail('Connect to the internet to add a note.');
+			return;
+		}
+		try {
+			const saved = await tasksAPI.addComment(taskId, {
+				body: clean,
+				transition: opts.transition ?? null,
+				authorKind: opts.authorKind ?? 'user'
+			});
+			const current = get(appStore).comments[taskId] ?? [];
+			setTaskCommentsMeta(taskId, current.map((c) => (c.id === tempId ? saved : c)));
+		} catch (err) {
+			setTaskCommentsMeta(taskId, existing);
+			fail(errorMessage(err, 'Could not add the note.'));
+		}
+	},
+
+	async remove(taskId: number, commentId: number): Promise<void> {
+		const existing = get(appStore).comments[taskId] ?? [];
+		setTaskCommentsMeta(taskId, existing.filter((c) => c.id !== commentId));
+		if (commentId < 0) return;
+		if (isOffline()) {
+			setTaskCommentsMeta(taskId, existing);
+			fail('Connect to the internet to delete a note.');
+			return;
+		}
+		try {
+			await tasksAPI.removeComment(commentId);
+		} catch (err) {
+			setTaskCommentsMeta(taskId, existing);
+			fail(errorMessage(err, 'Could not delete the note.'));
 		}
 	}
 };
@@ -692,7 +859,7 @@ export const containerActions = {
 		}
 	},
 
-	async addColumn(container: Container, title: string): Promise<void> {
+	async addColumn(container: Container, title: string, role: ColumnRole = 'default'): Promise<void> {
 		const clean = title.trim();
 		if (!clean) return;
 		const columns = columnsFor(container);
@@ -701,6 +868,7 @@ export const containerActions = {
 				listId: container.kind === 'list' ? container.id : null,
 				projectId: container.kind === 'project' ? container.id : null,
 				title: clean,
+				role,
 				position: columns.length
 			});
 			appStore.update((s) => ({
@@ -711,6 +879,23 @@ export const containerActions = {
 			}));
 		} catch (err) {
 			fail(errorMessage(err, 'Could not add the column.'));
+		}
+	},
+
+	/** Set a column's semantic role, optimistically then persisted. */
+	async setColumnRole(columnId: number, role: ColumnRole): Promise<void> {
+		appStore.update((s) => ({
+			...s,
+			containers: s.containers.map((c) => ({
+				...c,
+				columns: c.columns.map((col) => (col.id === columnId ? { ...col, role } : col))
+			}))
+		}));
+		if (columnId < 0) return;
+		try {
+			await columnsAPI.update(columnId, { role });
+		} catch (err) {
+			fail(errorMessage(err, 'Could not update the column.'));
 		}
 	},
 
@@ -752,6 +937,128 @@ export const containerActions = {
 };
 
 // ---------------------------------------------------------------------------
+// Custom fields — user-defined task fields created in Settings
+// ---------------------------------------------------------------------------
+
+/** Resolve the ordered custom field definitions attached to one container. */
+export function customFieldsForContainer(state: AppState, container: Container | null): CustomField[] {
+	if (!container) return [];
+	const ids = container.customFieldIds ?? [];
+	if (ids.length === 0) return [];
+	const byId = new Map(state.customFields.map((f) => [f.id, f]));
+	const out: CustomField[] = [];
+	for (const id of ids) {
+		const def = byId.get(id);
+		if (def) out.push(def);
+	}
+	return out;
+}
+
+/** Resolve all custom fields to render for a task: container's + any saved values. */
+export function customFieldsForTask(state: AppState, task: Task, container: Container | null): CustomField[] {
+	const attached = customFieldsForContainer(state, container);
+	const seen = new Set(attached.map((f) => f.id));
+	const out = [...attached];
+	const values = task.customFields ?? {};
+	for (const field of state.customFields) {
+		if (seen.has(field.id)) continue;
+		const v = values[String(field.id)];
+		if (v !== undefined && v !== null && v !== '') {
+			seen.add(field.id);
+			out.push(field);
+		}
+	}
+	return out;
+}
+
+export const customFieldActions = {
+	async refresh(): Promise<void> {
+		try {
+			const list = await customFieldsAPI.list();
+			appStore.update((s) => ({ ...s, customFields: list.slice().sort(byPosition) }));
+		} catch {
+			/* ignore background refresh failure */
+		}
+	},
+
+	async create(input: CustomFieldCreate): Promise<CustomField | null> {
+		if (isOffline()) {
+			fail('Connect to the internet to create a custom field.');
+			return null;
+		}
+		try {
+			const created = await customFieldsAPI.create(input);
+			appStore.update((s) => ({
+				...s,
+				customFields: [...s.customFields, created].sort(byPosition)
+			}));
+			notify(`Custom field “${created.name}” created.`);
+			return created;
+		} catch (err) {
+			fail(errorMessage(err, 'Could not create the custom field.'));
+			return null;
+		}
+	},
+
+	async update(id: number, patch: CustomFieldUpdate): Promise<CustomField | null> {
+		if (isOffline()) {
+			fail('Connect to the internet to update a custom field.');
+			return null;
+		}
+		try {
+			const saved = await customFieldsAPI.update(id, patch);
+			appStore.update((s) => ({
+				...s,
+				customFields: s.customFields.map((f) => (f.id === id ? saved : f)).sort(byPosition),
+				// If a field flipped to private, detach it locally from family containers.
+				containers:
+					saved.visibility === 'private'
+						? s.containers.map((c) =>
+								c.visibility === 'family'
+									? { ...c, customFieldIds: (c.customFieldIds ?? []).filter((fid) => fid !== id) }
+									: c
+							)
+						: s.containers
+			}));
+			notify(`Updated “${saved.name}”.`);
+			return saved;
+		} catch (err) {
+			fail(errorMessage(err, 'Could not update the custom field.'));
+			return null;
+		}
+	},
+
+	async remove(id: number): Promise<void> {
+		if (isOffline()) {
+			fail('Connect to the internet to delete a custom field.');
+			return;
+		}
+		const prev = get(appStore).customFields.find((f) => f.id === id);
+		const idKey = String(id);
+		try {
+			await customFieldsAPI.remove(id);
+			appStore.update((s) => ({
+				...s,
+				customFields: s.customFields.filter((f) => f.id !== id),
+				containers: s.containers.map((c) => ({
+					...c,
+					customFieldIds: (c.customFieldIds ?? []).filter((fid) => fid !== id)
+				})),
+				tasks: s.tasks.map((t) => {
+					if (!t.customFields || !(idKey in t.customFields)) return t;
+					const next = { ...t.customFields };
+					delete next[idKey];
+					return { ...t, customFields: next };
+				})
+			}));
+			notify(prev ? `Deleted “${prev.name}”.` : 'Custom field deleted.');
+		} catch (err) {
+			fail(errorMessage(err, 'Could not delete the custom field.'));
+		}
+	}
+};
+
+// ---------------------------------------------------------------------------
 // Template-driven app-store updates
 // ---------------------------------------------------------------------------
 
@@ -784,6 +1091,11 @@ export const appActions = {
 			],
 			tasks: [...s.tasks.filter((t) => !belongs(t)), ...tasks]
 		}));
+		// If the template created/attached custom fields we haven't loaded yet, refresh them.
+		const known = new Set(get(appStore).customFields.map((f) => f.id));
+		if ((container.customFieldIds ?? []).some((id) => !known.has(id))) {
+			void customFieldActions.refresh();
+		}
 		uiActions.selectContainer(container.kind, container.id, container.defaultView);
 		return container;
 	},

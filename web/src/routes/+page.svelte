@@ -17,11 +17,13 @@
 		Maximize2,
 		Minimize2
 	} from 'lucide-svelte';
-	import { uiStore, uiActions, isDesktop, smartSortMode } from '$lib/stores/ui';
+	import { uiStore, uiActions, smartSortMode } from '$lib/stores/ui';
 	import {
 		appStore,
+		columnsFor,
 		containerActions,
 		containerById,
+		customFieldsForContainer,
 		smartTasks,
 		tasksForContainer
 	} from '$lib/stores/app';
@@ -38,9 +40,16 @@
 	import CalendarView from '$lib/components/CalendarView.svelte';
 	import SaveTemplateModal from '$lib/components/SaveTemplateModal.svelte';
 	import { SMART_VIEW_ICONS, type IconComponent } from '$lib/icons';
-	import { containerTitle } from '$lib/format';
+	import { containerTitle, formatCost } from '$lib/format';
 	import { SORT_MODE_OPTIONS } from '$lib/sort';
-	import type { SmartView, SortMode, TemplateRecord, ViewMode, Visibility } from '$lib/types';
+	import {
+		CUSTOM_FIELD_TYPE_LABEL,
+		type SmartView,
+		type SortMode,
+		type TemplateRecord,
+		type ViewMode,
+		type Visibility
+	} from '$lib/types';
 
 	const SMART_META: Record<SmartView, { title: string; icon: IconComponent; empty: string }> = {
 		my_day: { title: 'My Day', icon: SMART_VIEW_ICONS.my_day, empty: 'Tasks you add to My Day show up here.' },
@@ -59,12 +68,44 @@
 		container?.sourceTemplateId != null
 			? templateById($templatesStore, String(container.sourceTemplateId))
 			: null;
-	// Mobile always shows the list: a Kanban board needs a pointer and width to
-	// be usable, so a phone defaults to the Wunderlist checklist instead.
-	$: effectiveView = $isDesktop ? viewMode : 'list';
+	// Mobile can switch between List and Board too (a list still defaults to
+	// List). KanbanBoard carries its own mobile column switcher + snap track.
+	$: effectiveView = viewMode;
 	$: smartList = smart ? $smartTasks[smart] : [];
 	$: containerTasks = container ? tasksForContainer($appStore, container) : [];
 	$: openCount = containerTasks.filter((t) => !t.completed).length;
+
+	// Inline currency rollup for the header, shown when the container attaches a currency custom field.
+	$: attachedCustomFields = customFieldsForContainer($appStore, container);
+	$: primaryCurrencyField = attachedCustomFields.find((f) => f.fieldType === 'currency') ?? null;
+	$: boardRollup =
+		container && primaryCurrencyField
+			? columnRollup(containerTasks, columnsFor(container), String(primaryCurrencyField.id))
+			: '';
+
+	function columnRollup(
+		items: typeof containerTasks,
+		columns: ReturnType<typeof columnsFor>,
+		fieldIdKey: string
+	): string {
+		const fallback = columns[0]?.id ?? null;
+		const validIds = new Set(columns.map((c) => c.id));
+		const bucketFor = (t: (typeof containerTasks)[number]) =>
+			t.columnId !== null && validIds.has(t.columnId) ? t.columnId : fallback;
+		const parts: string[] = [];
+		for (const col of columns) {
+			const priced = items.filter(
+				(t) => bucketFor(t) === col.id && typeof t.customFields?.[fieldIdKey] === 'number'
+			);
+			if (priced.length === 0) continue;
+			const totalCents = priced.reduce(
+				(sum, t) => sum + Math.round((t.customFields?.[fieldIdKey] as number) * 100),
+				0
+			);
+			parts.push(`${col.title} ${formatCost(totalCents / 100)}`);
+		}
+		return parts.join(' · ');
+	}
 
 	// The active sort: a container persists its own; a smart view keeps a local
 	// preference (defaulting to due-date order).
@@ -108,9 +149,21 @@
 	let editOpen = false;
 	let editTitle = '';
 	let editVisibility: Visibility = 'private';
+	let editCustomFieldIds: number[] = [];
 	let saveOpen = false;
 	let saveMode: 'save' | 'update' = 'save';
 	let saveTemplate: TemplateRecord | null = null;
+
+	// A family container can only attach family-shared custom fields.
+	$: editCompatibleFields = $appStore.customFields.filter(
+		(f) => editVisibility === 'private' || f.visibility === 'family'
+	);
+	$: {
+		const valid = new Set(editCompatibleFields.map((f) => f.id));
+		if (editCustomFieldIds.some((id) => !valid.has(id))) {
+			editCustomFieldIds = editCustomFieldIds.filter((id) => valid.has(id));
+		}
+	}
 
 	// Lazily warm the template catalog so a linked container can resolve its
 	// template for the "Update … template" menu item (idempotent once loaded).
@@ -122,11 +175,17 @@
 	function setEditVisibility(v: string) {
 		editVisibility = v as Visibility;
 	}
+	function toggleEditField(fieldId: number) {
+		editCustomFieldIds = editCustomFieldIds.includes(fieldId)
+			? editCustomFieldIds.filter((id) => id !== fieldId)
+			: [...editCustomFieldIds, fieldId];
+	}
 
 	function openEdit() {
 		if (!container) return;
 		editTitle = container.title;
 		editVisibility = container.visibility;
+		editCustomFieldIds = [...(container.customFieldIds ?? [])];
 		menuOpen = false;
 		editOpen = true;
 	}
@@ -148,7 +207,8 @@
 		if (!container) return;
 		await containerActions.update(container.kind, container.id, {
 			title: editTitle.trim() || container.title,
-			visibility: editVisibility
+			visibility: editVisibility,
+			customFieldIds: editCustomFieldIds
 		});
 		editOpen = false;
 	}
@@ -217,8 +277,11 @@
 		</span>
 		<div class="min-w-0">
 			<h1 class="truncate font-display text-xl font-bold text-ink">{containerTitle(container)}</h1>
-			<p class="flex items-center gap-1 text-sm text-ink-soft">
-				{openCount} open ·
+			<p class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm text-ink-soft">
+				<span>{openCount} open</span> ·
+				{#if boardRollup}
+					<span class="tabular-nums">{boardRollup}</span> ·
+				{/if}
 				{#if container.visibility === 'private'}
 					<span class="inline-flex items-center gap-1"><Lock size={13} strokeWidth={2.2} /> Private</span>
 				{:else}
@@ -239,11 +302,11 @@
 					<option value={opt.value}>{opt.label}</option>
 				{/each}
 			</select>
-			<!-- List/Board is a desktop-only choice; on a phone the list is the only view. -->
-			<div class="hidden md:block">
+			<!-- A compact List/Board switch, on mobile too; a list still defaults to List. -->
+			<div class="block">
 				<SegmentedControl
 					ariaLabel="View"
-					value={viewMode}
+					value={effectiveView}
 					options={[
 						{ value: 'list', label: 'List', icon: ListChecks },
 						{ value: 'board', label: 'Board', icon: KanbanSquare }
@@ -376,6 +439,46 @@
 				]}
 				onChange={setEditVisibility}
 			/>
+		</div>
+		<div>
+			<div class="mb-1.5 flex items-center justify-between gap-2">
+				<p class="text-xs font-bold uppercase tracking-wide text-ink-soft">Custom fields</p>
+				<a
+					href="/settings#custom-fields"
+					class="text-xs font-semibold text-link hover:underline"
+					on:click={() => (editOpen = false)}
+				>
+					Create in Settings
+				</a>
+			</div>
+			{#if editCompatibleFields.length > 0}
+				<div class="space-y-1.5">
+					{#each editCompatibleFields as cf (cf.id)}
+						<label
+							class="flex min-h-[44px] cursor-pointer items-center gap-3 rounded-xl border border-line-soft bg-surface px-3 py-2 hover:border-line"
+						>
+							<input
+								type="checkbox"
+								class="h-4 w-4 shrink-0 rounded border-line text-primary focus:ring-accent"
+								checked={editCustomFieldIds.includes(cf.id)}
+								on:change={() => toggleEditField(cf.id)}
+							/>
+							<span class="min-w-0 flex-1 truncate text-sm font-semibold text-ink">{cf.name}</span>
+							<span class="rounded-full bg-surface2 px-2 py-0.5 text-[11px] font-semibold text-ink-soft">
+								{CUSTOM_FIELD_TYPE_LABEL[cf.fieldType]}
+							</span>
+						</label>
+					{/each}
+				</div>
+			{:else}
+				<p class="rounded-xl border border-dashed border-line-soft px-3 py-2.5 text-xs text-ink-soft">
+					No custom fields yet. Create fields like Cost, Store, or Size in
+					<a href="/settings#custom-fields" class="font-semibold text-link hover:underline" on:click={() => (editOpen = false)}>
+						Settings
+					</a>
+					and add them here.
+				</p>
+			{/if}
 		</div>
 		<div class="flex justify-end gap-2">
 			<button type="button" class="h-11 rounded-xl px-4 text-sm font-semibold text-ink-soft hover:text-ink" on:click={() => (editOpen = false)}>

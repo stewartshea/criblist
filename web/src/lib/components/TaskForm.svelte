@@ -3,12 +3,14 @@
 	// right-hand panel. Edits are optimistic and persisted by the store; the
 	// title / notes / new-label fields keep local state so typing is never
 	// clobbered by a store round-trip.
-	import { X, Trash2, Sun, Star, Check, Plus, Lock, Users, Flag, User as UserIcon, Tag, CalendarDays, ChevronLeft, ChevronRight, Loader2 } from 'lucide-svelte';
+	import { X, Trash2, Sun, Star, Check, Plus, Lock, Users, Flag, User as UserIcon, Tag, CalendarDays, ChevronLeft, ChevronRight, Loader2, MessageSquare, Send, Link2 } from 'lucide-svelte';
 	import {
 		allLabels,
 		appStore,
 		columnsFor,
+		commentActions,
 		containerOf,
+		customFieldsForTask,
 		labelsForContainer,
 		subtaskActions,
 		taskActions
@@ -17,13 +19,16 @@
 	import {
 		canonicalLabel,
 		containerTitle,
-		labelColorClass,
+		extractSafeUrls,
+		formatRelative,
 		normalizeLabel,
 		parseDate,
 		PRIORITY_LABEL,
-		PRIORITY_ORDER
+		PRIORITY_ORDER,
+		safeHttpUrl
 	} from '$lib/format';
-	import { todayIso, type Priority } from '$lib/types';
+	import { todayIso, type CustomField, type LabelOption, type Priority } from '$lib/types';
+	import LabelCombobox from './LabelCombobox.svelte';
 
 	export let taskId: number | null = null;
 	export let onClose: () => void = () => {};
@@ -36,22 +41,39 @@
 	// ones already attached (case-insensitively).
 	$: containerLabels = container ? labelsForContainer($appStore, container) : [];
 	$: attachedLabelKeys = new Set((task?.labels ?? []).map(normalizeLabel));
-	$: labelSuggestions = [...new Set([...containerLabels, ...$allLabels])].filter(
-		(l) => !attachedLabelKeys.has(normalizeLabel(l))
-	);
+	$: labelOptions = [...new Set([...containerLabels, ...$allLabels])]
+		.filter((l) => !attachedLabelKeys.has(normalizeLabel(l)))
+		.map((l) => ({ label: l })) as LabelOption[];
+
+	// The task's loaded feedback thread (fetched when the sheet opens) and the
+	// safe links extracted from its notes.
+	$: comments = task ? ($appStore.comments[task.id] ?? []) : [];
+	$: noteLinks = extractSafeUrls(notes);
+	// Render only the custom fields attached to this task's container (plus any
+	// field that already holds a saved value on the task).
+	$: taskCustomFields = task ? customFieldsForTask($appStore, task, container) : [];
 
 	let lastId = 0;
 	let title = '';
 	let notes = '';
 	let newStep = '';
-	let newLabel = '';
+	let newComment = '';
+	/** Local string drafts for text/number/currency/url/date custom fields. */
+	let fieldDrafts: Record<string, string> = {};
 
 	$: if (task && task.id !== lastId) {
 		lastId = task.id;
 		title = task.title;
 		notes = task.notes ?? '';
 		newStep = '';
-		newLabel = '';
+		newComment = '';
+		fieldDrafts = {};
+		for (const [k, v] of Object.entries(task.customFields ?? {})) {
+			if (v !== null && v !== undefined && typeof v !== 'boolean') {
+				fieldDrafts[k] = String(v);
+			}
+		}
+		if (task.id > 0) void commentActions.load(task.id);
 	}
 
 	function saveTitle() {
@@ -106,26 +128,80 @@
 		void subtaskActions.create(task.id, newStep);
 		newStep = '';
 	}
-	function addLabel(event: SubmitEvent) {
-		event.preventDefault();
+	function addLabelByName(name: string) {
 		if (!task) return;
-		const clean = canonicalLabel(newLabel);
+		const clean = canonicalLabel(name);
 		if (!clean) return;
-		if (!task.labels.some((l) => normalizeLabel(l) === normalizeLabel(clean))) {
-			void taskActions.update(task.id, { labels: [...task.labels, clean] });
-		}
-		newLabel = '';
-	}
-	function addSuggested(name: string) {
-		if (!task) return;
-		if (task.labels.some((l) => normalizeLabel(l) === normalizeLabel(name))) return;
-		void taskActions.update(task.id, { labels: [...task.labels, canonicalLabel(name)] });
+		if (task.labels.some((l) => normalizeLabel(l) === normalizeLabel(clean))) return;
+		void taskActions.update(task.id, { labels: [...task.labels, clean] });
 	}
 	function removeLabel(name: string) {
 		if (!task) return;
 		void taskActions.update(task.id, {
 			labels: task.labels.filter((l) => normalizeLabel(l) !== normalizeLabel(name))
 		});
+	}
+	function draftFor(field: CustomField): string {
+		const k = String(field.id);
+		if (k in fieldDrafts) return fieldDrafts[k];
+		const v = task?.customFields?.[k];
+		return v === null || v === undefined || typeof v === 'boolean' ? '' : String(v);
+	}
+	function setDraft(field: CustomField, value: string) {
+		fieldDrafts = { ...fieldDrafts, [String(field.id)]: value };
+	}
+	function saveCustomField(field: CustomField) {
+		if (!task) return;
+		const k = String(field.id);
+		const raw = (fieldDrafts[k] ?? '').trim();
+		const prev = task.customFields?.[k];
+
+		if (raw === '') {
+			if (prev !== undefined && prev !== null) {
+				void taskActions.update(task.id, { customFields: { [k]: null } });
+			}
+			return;
+		}
+		if (field.fieldType === 'currency' || field.fieldType === 'number') {
+			const n = Number(raw);
+			if (!Number.isFinite(n) || (field.fieldType === 'currency' && n < 0)) {
+				fieldDrafts = { ...fieldDrafts, [k]: prev === undefined || prev === null ? '' : String(prev) };
+				return;
+			}
+			const next = field.fieldType === 'currency' ? Math.round(n * 100) / 100 : n;
+			if (next !== prev) void taskActions.update(task.id, { customFields: { [k]: next } });
+			return;
+		}
+		if (field.fieldType === 'url') {
+			const safe = safeHttpUrl(raw);
+			if (!safe) {
+				fieldDrafts = { ...fieldDrafts, [k]: prev === undefined || prev === null ? '' : String(prev) };
+				return;
+			}
+			if (safe !== prev) void taskActions.update(task.id, { customFields: { [k]: safe } });
+			return;
+		}
+		if (raw !== prev) {
+			void taskActions.update(task.id, { customFields: { [k]: raw } });
+		}
+	}
+	function toggleCustomCheckbox(field: CustomField) {
+		if (!task) return;
+		const k = String(field.id);
+		const next = task.customFields?.[k] !== true;
+		void taskActions.update(task.id, { customFields: { [k]: next } });
+	}
+	function onFieldKeydown(event: KeyboardEvent) {
+		if (event.key === 'Enter') {
+			event.preventDefault();
+			(event.currentTarget as HTMLInputElement).blur();
+		}
+	}
+	function addComment(event: SubmitEvent) {
+		event.preventDefault();
+		if (!task || !newComment.trim()) return;
+		void commentActions.add(task.id, newComment);
+		newComment = '';
 	}
 
 	const fieldLabel = 'block text-xs font-bold uppercase tracking-wide text-ink-soft mb-1.5';
@@ -297,7 +373,132 @@
 				on:blur={saveNotes}
 				placeholder="Add details, links, or context…"
 			></textarea>
+			{#if noteLinks.length > 0}
+				<div class="mt-2 flex flex-wrap gap-1.5">
+					{#each noteLinks as url (url)}
+						<a
+							href={url}
+							target="_blank"
+							rel="noopener noreferrer"
+							class="inline-flex h-8 items-center gap-1.5 rounded-full border border-line-soft bg-surface px-3 text-xs font-semibold text-link hover:underline"
+						>
+							<Link2 size={12} strokeWidth={2.4} />
+							<span class="max-w-[14rem] truncate">{url}</span>
+						</a>
+					{/each}
+				</div>
+			{/if}
 		</div>
+
+		{#if taskCustomFields.length > 0}
+			<div class="space-y-3">
+				{#each taskCustomFields as cf (cf.id)}
+					{@const k = String(cf.id)}
+					{@const val = task.customFields?.[k]}
+					{#if cf.fieldType === 'checkbox'}
+						<label class="flex min-h-[44px] cursor-pointer items-center gap-3 rounded-xl border border-line-soft bg-surface px-3 py-2 hover:border-line">
+							<input
+								type="checkbox"
+								class="h-4 w-4 rounded border-line text-primary focus:ring-accent"
+								checked={val === true}
+								on:change={() => toggleCustomCheckbox(cf)}
+							/>
+							<span class="text-sm font-semibold text-ink">{cf.name}</span>
+						</label>
+					{:else if cf.fieldType === 'currency'}
+						<div>
+							<label class={fieldLabel} for="task-cf-{cf.id}">{cf.name}</label>
+							<div class="relative">
+								<span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-ink-soft">$</span>
+								<input
+									id="task-cf-{cf.id}"
+									type="number"
+									min="0"
+									step="0.01"
+									inputmode="decimal"
+									class="{control} pl-7 tabular-nums"
+									placeholder="0.00"
+									value={draftFor(cf)}
+									on:input={(e) => setDraft(cf, e.currentTarget.value)}
+									on:blur={() => saveCustomField(cf)}
+									on:keydown={onFieldKeydown}
+								/>
+							</div>
+						</div>
+					{:else if cf.fieldType === 'number'}
+						<div>
+							<label class={fieldLabel} for="task-cf-{cf.id}">{cf.name}</label>
+							<input
+								id="task-cf-{cf.id}"
+								type="number"
+								step="any"
+								inputmode="decimal"
+								class="{control} tabular-nums"
+								placeholder="Enter a number…"
+								value={draftFor(cf)}
+								on:input={(e) => setDraft(cf, e.currentTarget.value)}
+								on:blur={() => saveCustomField(cf)}
+								on:keydown={onFieldKeydown}
+							/>
+						</div>
+					{:else if cf.fieldType === 'date'}
+						<div>
+							<label class={fieldLabel} for="task-cf-{cf.id}">{cf.name}</label>
+							<input
+								id="task-cf-{cf.id}"
+								type="date"
+								class={control}
+								value={draftFor(cf)}
+								on:change={(e) => {
+									setDraft(cf, e.currentTarget.value);
+									saveCustomField(cf);
+								}}
+							/>
+						</div>
+					{:else if cf.fieldType === 'url'}
+						{@const safeUrl = safeHttpUrl(val)}
+						<div>
+							<label class={fieldLabel} for="task-cf-{cf.id}">{cf.name}</label>
+							<input
+								id="task-cf-{cf.id}"
+								type="url"
+								class={control}
+								placeholder="https://…"
+								value={draftFor(cf)}
+								on:input={(e) => setDraft(cf, e.currentTarget.value)}
+								on:blur={() => saveCustomField(cf)}
+								on:keydown={onFieldKeydown}
+							/>
+							{#if safeUrl}
+								<a
+									href={safeUrl}
+									target="_blank"
+									rel="noopener noreferrer"
+									class="mt-1.5 inline-flex h-8 items-center gap-1.5 rounded-full border border-line-soft bg-surface px-3 text-xs font-semibold text-link hover:underline"
+								>
+									<Link2 size={12} strokeWidth={2.4} />
+									<span class="max-w-[14rem] truncate">{safeUrl}</span>
+								</a>
+							{/if}
+						</div>
+					{:else}
+						<div>
+							<label class={fieldLabel} for="task-cf-{cf.id}">{cf.name}</label>
+							<input
+								id="task-cf-{cf.id}"
+								type="text"
+								class={control}
+								placeholder="Add {cf.name.toLowerCase()}…"
+								value={draftFor(cf)}
+								on:input={(e) => setDraft(cf, e.currentTarget.value)}
+								on:blur={() => saveCustomField(cf)}
+								on:keydown={onFieldKeydown}
+							/>
+						</div>
+					{/if}
+				{/each}
+			</div>
+		{/if}
 
 		<div>
 			<p class={fieldLabel}>Shared with</p>
@@ -538,44 +739,16 @@
 					{/each}
 				</div>
 			{/if}
-			<form class="flex gap-2" on:submit={addLabel}>
-				<input
-					class="h-11 flex-1 rounded-xl border border-line bg-surface px-3 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-accent"
-					bind:value={newLabel}
-					placeholder="Add a label…"
-					aria-label="Add a label"
-					list="criblist-label-suggestions"
-					autocomplete="off"
-				/>
-				<datalist id="criblist-label-suggestions">
-					{#each labelSuggestions as suggestion (suggestion)}
-						<option value={suggestion}></option>
-					{/each}
-				</datalist>
-				<button
-					type="submit"
-					class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary text-on-primary disabled:opacity-50"
-					disabled={!newLabel.trim()}
-					aria-label="Add label"
-				>
-					<Plus size={18} strokeWidth={2.6} />
-				</button>
-			</form>
-			{#if labelSuggestions.length > 0}
-				<div class="mt-2 flex flex-wrap gap-1.5">
-					{#each labelSuggestions as suggestion (suggestion)}
-						<button
-							type="button"
-							class="inline-flex h-9 items-center gap-1.5 rounded-full border border-line-soft bg-surface px-3 text-xs font-semibold text-ink-soft hover:text-ink"
-							on:click={() => addSuggested(suggestion)}
-						>
-							<span class="h-1.5 w-1.5 rounded-full {labelColorClass(suggestion)}" aria-hidden="true"></span>
-							{suggestion}
-							<Plus size={12} strokeWidth={2.6} />
-						</button>
-					{/each}
-				</div>
-			{/if}
+			<LabelCombobox
+				options={labelOptions}
+				selected={task.labels}
+				onSelect={addLabelByName}
+				onCreate={addLabelByName}
+				placeholder="Add a label…"
+				ariaLabel="Add a label"
+				primary
+				inputId="task-add-label"
+			/>
 		</div>
 
 		<div>
@@ -630,6 +803,64 @@
 					aria-label="Add step"
 				>
 					<Plus size={18} strokeWidth={2.6} />
+				</button>
+			</form>
+		</div>
+
+		<div>
+			<p class={fieldLabel}>
+				<MessageSquare size={12} class="mr-1 inline align-[-1px]" /> Notes &amp; Feedback
+				{#if comments.length > 0}
+					<span class="ml-1 text-ink-soft">{comments.length}</span>
+				{/if}
+			</p>
+			{#if comments.length > 0}
+				<div class="space-y-2">
+					{#each comments as c (c.id)}
+						<div class="rounded-xl border border-line-soft bg-surface p-3 {c._pending ? 'opacity-60' : ''}">
+							<div class="flex flex-wrap items-center gap-1.5">
+								<span class="text-xs font-bold text-ink">{c.authorName || 'Someone'}</span>
+								{#if c.authorKind === 'agent'}
+									<span class="inline-flex h-5 items-center rounded-full bg-accent-soft px-2 text-[10px] font-bold uppercase tracking-wide text-ink">
+										Agent
+									</span>
+								{/if}
+								{#if c.transition}
+									<span class="inline-flex h-5 items-center rounded-full bg-surface2 px-2 text-[10px] font-semibold text-ink-soft">
+										{c.transition}
+									</span>
+								{/if}
+								<span class="ml-auto text-[11px] text-ink-soft">{formatRelative(c.createdAt ?? '')}</span>
+								<button
+									type="button"
+									class="flex h-8 w-8 items-center justify-center rounded-full text-ink-soft hover:bg-danger hover:text-danger-text"
+									aria-label="Delete note"
+									on:click={() => task && commentActions.remove(task.id, c.id)}
+								>
+									<Trash2 size={14} strokeWidth={2.2} />
+								</button>
+							</div>
+							<p class="mt-1 whitespace-pre-wrap text-sm text-ink">{c.body}</p>
+						</div>
+					{/each}
+				</div>
+			{:else}
+				<p class="text-xs text-ink-soft">No notes yet — add a decision, a reason, or a preference.</p>
+			{/if}
+			<form class="mt-2 flex gap-2" on:submit={addComment}>
+				<input
+					class="h-11 flex-1 rounded-xl border border-line bg-surface px-3 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-accent"
+					bind:value={newComment}
+					placeholder="Add a note…"
+					aria-label="Add a note"
+				/>
+				<button
+					type="submit"
+					class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary text-on-primary disabled:opacity-50"
+					disabled={!newComment.trim()}
+					aria-label="Post note"
+				>
+					<Send size={17} strokeWidth={2.4} />
 				</button>
 			</form>
 		</div>
