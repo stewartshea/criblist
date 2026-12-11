@@ -1053,6 +1053,57 @@ workspaceRoutes.delete('/columns/:id{[0-9]+}', async (c) => {
   return c.json({ message: 'Column deleted' });
 });
 
+// Reorder a board's columns in one transaction. `order` must list exactly the
+// ids of that board's columns, left to right; anything else is rejected rather
+// than trusting a client-supplied ordering. Registered before `/columns/:id`'s
+// sibling route patterns — `/columns/reorder` never matches the digit-only id.
+workspaceRoutes.post(
+  '/columns/reorder',
+  zValidator(
+    'json',
+    z.object({
+      listId: z.number().int().nullish(),
+      projectId: z.number().int().nullish(),
+      order: z.array(z.number().int()).min(1),
+    }),
+  ),
+  async (c) => {
+    const db = c.get('db');
+    const userId = c.get('userId');
+    const body = c.req.valid('json');
+    const listId = body.listId ?? null;
+    const projectId = body.projectId ?? null;
+    if (listId === null && projectId === null) return c.json({ error: 'A column needs a listId or projectId' }, 400);
+    if (!(await parentVisible(db, userId, listId, projectId))) return c.json({ error: 'Parent not found' }, 404);
+
+    const parentCol = listId !== null ? 'list_id' : 'project_id';
+    const parentId = listId !== null ? listId : (projectId as number);
+    const current = await db.execute({
+      sql: `SELECT id FROM board_columns WHERE ${parentCol} = ?`,
+      args: [parentId],
+    });
+    const existing = new Set(current.rows.map((r) => Number((r as any).id)));
+    const seen = new Set<number>();
+    for (const id of body.order) {
+      if (!existing.has(id) || seen.has(id)) return c.json({ error: 'Column order does not match this board' }, 400);
+      seen.add(id);
+    }
+    if (seen.size !== existing.size) return c.json({ error: 'Column order does not match this board' }, 400);
+
+    await db.transaction(async (tx) => {
+      for (let i = 0; i < body.order.length; i++) {
+        await tx.execute({ sql: 'UPDATE board_columns SET position = ? WHERE id = ?', args: [i, body.order[i]] });
+      }
+    });
+
+    const fresh = await db.execute({
+      sql: `SELECT * FROM board_columns WHERE ${parentCol} = ? ORDER BY position, id`,
+      args: [parentId],
+    });
+    return c.json({ columns: fresh.rows.map((r) => columnShape(r)) });
+  },
+);
+
 // ---------------------------------------------------------------------------
 // Tasks
 // ---------------------------------------------------------------------------

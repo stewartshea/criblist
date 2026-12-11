@@ -556,6 +556,11 @@ The planning path.
 - **Desktop (`md:flex`)**: horizontal-scrolling columns, each `w-72 shrink-0`:
   - header: column name, count, optional `wip_limit` badge; token color accent.
   - **draggable cards** between columns (position rewritten transactionally);
+  - **reorderable columns** — drag a column by its handle, or use the column
+    menu's **Move left** / **Move right**; the menu also **adds a column to the
+    left or right** of an existing one, so a new stage can sit earlier in the
+    flow rather than only at the end. A reorder rewrites the board's column
+    positions in one transaction (`POST /columns/reorder`);
   - **label color bars** from theme tokens; **due badges**; **checklist
     progress** (`2/5` + a bar); **assignee avatar pills**;
   - **column quick-add** at the foot of each column.

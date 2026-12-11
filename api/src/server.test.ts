@@ -266,6 +266,47 @@ describe('Criblist workspace API', () => {
     expect(back.body.task.completed).toBe(false);
   });
 
+  it('reorders a board\u2019s columns and rejects a mismatched order', async () => {
+    const list = await req('POST', '/api/v1/lists', {
+      token: A.token,
+      body: { title: '🗂 Pipeline', visibility: 'family' },
+    });
+    const listId = list.body.list.id;
+    const columns = list.body.list.columns as Array<{ id: number; title: string }>;
+    expect(columns.map((c) => c.title)).toEqual(['To Do', 'Doing', 'Done']);
+
+    // The other member rearranges the shared board — Done first.
+    const reversed = [...columns].reverse().map((c) => c.id);
+    const reorder = await req('POST', '/api/v1/columns/reorder', {
+      token: B.token,
+      body: { listId, order: reversed },
+    });
+    expect(reorder.status).toBe(200);
+    expect(reorder.body.columns.map((c: any) => c.id)).toEqual(reversed);
+
+    // The new order survives a fresh bootstrap read.
+    const boot = await req('GET', '/api/v1/bootstrap', { token: A.token });
+    const fresh = boot.body.lists.find((l: any) => l.id === listId);
+    expect(fresh.columns.map((c: any) => c.id)).toEqual(reversed);
+
+    // A partial order — one id missing — is refused rather than trusted.
+    const partial = await req('POST', '/api/v1/columns/reorder', {
+      token: A.token,
+      body: { listId, order: [columns[0].id] },
+    });
+    expect(partial.status).toBe(400);
+
+    // A column id from another board is refused too.
+    const foreign = await req('POST', '/api/v1/columns/reorder', {
+      token: A.token,
+      body: {
+        listId,
+        order: [columns[0].id, columns[1].id, created.familyProjectColumns[0].id],
+      },
+    });
+    expect(foreign.status).toBe(400);
+  });
+
   it('adds, toggles, and counts subtasks', async () => {
     const task = await req('POST', '/api/v1/tasks', {
       token: A.token,
