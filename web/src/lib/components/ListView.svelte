@@ -163,6 +163,13 @@
 		</div>
 	</form>
 
+	<!-- Optional page-level content pinned between the quick-add bar and the
+	     task list (e.g. the My Day briefing), so the quick-add stays the first
+	     thing on the page on mobile. -->
+	{#if $$slots.afterQuickAdd}
+		<slot name="afterQuickAdd" />
+	{/if}
+
 	<LabelFilterBar tasks={openTasks} {activeLabels} onToggle={onToggleLabel} onClear={onClearLabels} />
 
 	{#if split.active.length === 0 && split.completed.length === 0}
