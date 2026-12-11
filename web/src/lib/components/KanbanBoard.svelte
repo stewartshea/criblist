@@ -203,10 +203,30 @@
 	}
 	function onColumnDragStart(event: DragEvent, column: Column) {
 		dragColumnId = column.id;
-		event.dataTransfer?.setData('application/x-criblist-column', String(column.id));
-		if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
-		const lane = typeof document !== 'undefined' ? document.getElementById(`lane-${column.id}`) : null;
-		if (lane && event.dataTransfer) event.dataTransfer.setDragImage(lane, 24, 24);
+		const dt = event.dataTransfer;
+		if (!dt) return;
+		dt.setData('application/x-criblist-column', String(column.id));
+		dt.effectAllowed = 'move';
+		if (typeof document === 'undefined') return;
+		const lane = document.getElementById(`lane-${column.id}`);
+		if (!lane) return;
+		// The ghost that follows the cursor is a snapshot of the whole lane, so
+		// the cards come along. Pointing setDragImage at the live node lets some
+		// browsers fall back to the drag handle (or clip the column to the
+		// scrolling track); a clone pinned to the body always carries the cards.
+		const rect = lane.getBoundingClientRect();
+		const ghost = lane.cloneNode(true) as HTMLElement;
+		ghost.removeAttribute('id');
+		ghost.style.position = 'fixed';
+		ghost.style.top = '-10000px';
+		ghost.style.left = '0';
+		ghost.style.width = `${rect.width}px`;
+		ghost.style.margin = '0';
+		ghost.style.pointerEvents = 'none';
+		ghost.setAttribute('aria-hidden', 'true');
+		document.body.appendChild(ghost);
+		dt.setDragImage(ghost, 24, 24);
+		requestAnimationFrame(() => ghost.remove());
 	}
 	function onColumnDragEnd() {
 		dragColumnId = null;
@@ -297,7 +317,10 @@
 			id="lane-{group.column.id}"
 			class="relative w-[88vw] shrink-0 snap-center rounded-xl border p-3 transition-colors md:w-80 md:snap-align-none {over
 				? 'border-accent'
-				: 'border-line-soft'} {rejected ? 'bg-surface2/45' : 'bg-surface2/70'}"
+				: 'border-line-soft'} {rejected ? 'bg-surface2/45' : 'bg-surface2/70'} {dragColumnId ===
+			group.column.id
+				? 'opacity-60'
+				: ''}"
 			role="group"
 			aria-label={group.column.title}
 			on:dragover={(e) => {
