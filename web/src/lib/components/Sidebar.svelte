@@ -14,7 +14,8 @@
 		CalendarDays,
 		BookOpen,
 		Bug,
-		ExternalLink
+		ExternalLink,
+		Globe
 	} from 'lucide-svelte';
 	import { SMART_VIEW_ICONS, type IconComponent } from '$lib/icons';
 	import { DOCS_URL, SUPPORT_URL } from '$lib/links';
@@ -206,9 +207,20 @@
 										: 'bg-surface2 text-ink-soft'}">{count}</span
 								>
 							{/if}
-							<span class="shrink-0 {active ? 'text-on-primary/70' : 'text-ink-soft'}" aria-hidden="true">
-								{#if section.visibility === 'private'}<Lock size={13} strokeWidth={2.2} />{:else}<Users size={13} strokeWidth={2.2} />{/if}
-							</span>
+							{#if c.isPublic}
+								<span
+									class="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-accent px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-on-accent"
+									title="This list has a live public link"
+								>
+									<Globe size={10} strokeWidth={2.8} /> Public
+								</span>
+							{:else}
+								<span class="shrink-0 {active ? 'text-on-primary/70' : 'text-ink-soft'}" aria-hidden="true">
+									{#if section.visibility === 'private'}<Lock size={13} strokeWidth={2.2} />{:else}<Users size={13} strokeWidth={2.2} />{/if}
+								</span>
+							{/if}
+						{:else if c.isPublic}
+							<Globe size={14} strokeWidth={2.4} class="ml-auto shrink-0 text-accent" aria-hidden="true" />
 						{/if}
 					</button>
 				{/each}

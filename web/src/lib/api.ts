@@ -46,7 +46,9 @@ import type {
 	Visibility,
 	WeatherLocation,
 	WeatherLocationOption,
-	WeatherResponse
+	WeatherResponse,
+	WishlistPublic,
+	WishlistPublicTask
 } from './types';
 
 /** Fired after any successful non-GET mutation so views can refresh badges. */
@@ -811,6 +813,84 @@ export const subtasksAPI = {
 	update: (id: number, body: { title?: string; completed?: boolean; position?: number }) =>
 		api.patch<{ subtask: Subtask; task: Task }>(`/subtasks/${id}`, body).then((r) => r.data),
 	remove: (id: number) => api.delete(`/subtasks/${id}`).then((r) => r.data)
+};
+
+// ---------------------------------------------------------------------------
+// Public wishlists / registries — authenticated share management, plus the
+// unauthenticated guest view (see api/src/routes/wishlists.ts)
+// ---------------------------------------------------------------------------
+
+export interface WishlistShareSettings {
+	description?: string | null;
+	allowClaims?: boolean;
+	hideClaims?: boolean;
+}
+
+export interface WishlistShareEnable extends WishlistShareSettings {
+	regenerate?: boolean;
+}
+
+export interface WishlistShareResult {
+	list: Container;
+	/** The absolute public URL (only returned by enable/regenerate). */
+	shareUrl: string;
+}
+
+export const wishlistShareAPI = {
+	/** Enable (or regenerate) the public link and return the updated list + URL. */
+	enable: (listId: number, body: WishlistShareEnable = {}) =>
+		api.post<WishlistShareResult>(`/lists/${listId}/share`, body).then((r) => r.data),
+	/** Update the welcome note and claim settings. */
+	update: (listId: number, body: WishlistShareSettings) =>
+		api.patch<{ list: Container }>(`/lists/${listId}/share`, body).then((r) => r.data.list),
+	/** Revoke the public link. */
+	revoke: (listId: number) =>
+		api.delete<{ list: Container }>(`/lists/${listId}/share`).then((r) => r.data.list),
+	/** The owner/family clears a guest's claim on a task. */
+	clearClaim: (taskId: number) =>
+		api.delete<{ task: Task }>(`/tasks/${taskId}/claim`).then((r) => r.data.task)
+};
+
+/**
+ * The guest API is deliberately separate from the authenticated client: it has
+ * no bearer token and talks to `/api/wish` (outside `/api/v1`). The guest's
+ * per-claim secrets are sent as `X-Claim-Secrets` so the server can return the
+ * caller's own notes and mark `claimedByMe` — never anyone else's.
+ */
+const PUBLIC_API_BASE =
+	browser && import.meta.env.PUBLIC_API_URL
+		? import.meta.env.PUBLIC_API_URL.replace(/\/api\/v1\/?$/, '/api')
+		: '/api';
+
+const publicApi: AxiosInstance = axios.create({
+	baseURL: PUBLIC_API_BASE,
+	timeout: 15000,
+	headers: { 'Content-Type': 'application/json' }
+});
+
+export interface WishlistClaimResult {
+	task: WishlistPublicTask;
+	/** The one-time secret that lets this browser undo its own claim. */
+	claimSecret: string;
+}
+
+export const wishlistPublicAPI = {
+	get: (token: string, claimSecrets: string[] = []) =>
+		publicApi
+			.get<{ wishlist: WishlistPublic }>(`/wish/${encodeURIComponent(token)}`, {
+				headers: claimSecrets.length ? { 'X-Claim-Secrets': claimSecrets.join(',') } : {}
+			})
+			.then((r) => r.data.wishlist),
+	claim: (token: string, taskId: number, body: { name?: string | null; note?: string | null }) =>
+		publicApi
+			.post<WishlistClaimResult>(`/wish/${encodeURIComponent(token)}/tasks/${taskId}/claim`, body)
+			.then((r) => r.data),
+	unclaim: (token: string, taskId: number, claimSecret: string) =>
+		publicApi
+			.post<{ task: WishlistPublicTask }>(`/wish/${encodeURIComponent(token)}/tasks/${taskId}/unclaim`, {
+				claimSecret
+			})
+			.then((r) => r.data.task)
 };
 
 // ---------------------------------------------------------------------------

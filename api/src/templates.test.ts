@@ -82,7 +82,7 @@ describe('templates', () => {
   it('serves the built-in gallery with categories and no custom templates yet', async () => {
     const res = await req('GET', '/api/v1/templates', { token: A.token });
     expect(res.status).toBe(200);
-    expect(res.body.builtIn).toHaveLength(11);
+    expect(res.body.builtIn).toHaveLength(12);
     expect(res.body.custom).toEqual([]);
     expect(res.body.categories).toContain('Seasonal & Home');
     // Every built-in id is a stable `builtin:<slug>`.
@@ -376,7 +376,7 @@ describe('mcp template tools', () => {
     const token = await mintToken(A.token);
 
     const listed = await callTool(token, 'list_templates');
-    expect(listed.builtIn).toHaveLength(11);
+    expect(listed.builtIn).toHaveLength(12);
 
     const one = await callTool(token, 'get_template', {
       template_id: 'builtin:weekly-house-reset',

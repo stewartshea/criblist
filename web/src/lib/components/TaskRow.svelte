@@ -2,9 +2,9 @@
 	// A Wunderlist-style task row: tactile checkbox, title, context badges, and a
 	// one-tap star. Used by ListView for both container and smart views
 	// (showContext adds the container + private/family badges).
-	import { Star, Check, Sun, Lock, Users, CalendarDays, Flag, FileText } from 'lucide-svelte';
+	import { Star, Check, Sun, Lock, Users, CalendarDays, Flag, FileText, Gift } from 'lucide-svelte';
 	import { containerOf, taskActions, appStore } from '$lib/stores/app';
-	import { uiActions } from '$lib/stores/ui';
+	import { uiActions, uiStore } from '$lib/stores/ui';
 	import { containerTitle, dueTone, formatCustomFieldValue, formatDue, labelColorClass, PRIORITY_LABEL } from '$lib/format';
 	import { todayIso, type Member, type Task } from '$lib/types';
 	import Avatar from './Avatar.svelte';
@@ -21,6 +21,11 @@
 	$: subTotal = subtasks.length;
 	$: assignee = members.find((m) => m.userId && m.userId === task.assignedToUserId) ?? null;
 	$: container = showContext ? containerOf($appStore, task) : null;
+	// Guest-claim badge: shown unless the list is in Surprise mode and the owner
+	// has not chosen to reveal claims this session.
+	$: claimContainer = containerOf($appStore, task);
+	$: claimHidden = Boolean(claimContainer?.publicHideClaims) && !$uiStore.revealClaims;
+	$: claimLabel = task.claimedByName ? `Claimed by ${task.claimedByName}` : 'Claimed';
 	$: tone = dueTone(task.dueDate);
 	$: inMyDay = task.myDayDate === todayIso();
 	$: fieldBadges = $appStore.customFields
@@ -87,6 +92,12 @@
 			{#if showContext}
 				<span class="{pill} {task.visibility === 'private' ? 'bg-surface2 text-ink-soft' : 'bg-accent-soft text-ink'}">
 					{#if task.visibility === 'private'}<Lock size={11} strokeWidth={2.4} /> Private{:else}<Users size={11} strokeWidth={2.4} /> Family{/if}
+				</span>
+			{/if}
+
+			{#if task.claimedAt && !claimHidden}
+				<span class="{pill} border border-ok-line bg-ok text-ok-text" title={task.claimedNote ?? claimLabel}>
+					<Gift size={11} strokeWidth={2.4} /> {claimLabel}
 				</span>
 			{/if}
 

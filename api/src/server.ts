@@ -22,6 +22,7 @@ import { settingsRoutes } from './routes/settings';
 import { templateRoutes } from './routes/templates';
 import { workspaceRoutes } from './routes/workspace';
 import { publicCalendarRoutes, calendarRoutes } from './routes/calendars';
+import { publicWishlistRoutes, wishlistShareRoutes } from './routes/wishlists';
 import { weatherRoutes } from './routes/weather';
 import mcpRoutes from './routes/mcp';
 import { createMcpEndpoint } from './mcp/handler';
@@ -67,6 +68,12 @@ app.route('/api/v1/weather', weatherRoutes);
 // Public outbound ICS subscription — deliberately outside /api/v1: it
 // authenticates with a SHA-256-hashed `cl_cal_` token in the registry, not a JWT.
 app.route('/api/cal', publicCalendarRoutes);
+// Public wishlist / registry guest view — also outside /api/v1, authenticating
+// with a SHA-256-hashed `cl_wish_` token rather than a JWT.
+app.route('/api/wish', publicWishlistRoutes);
+// Authenticated wishlist-share management (/lists/:id/share, /tasks/:id/claim).
+// Mounted before the workspace catch-all so its nested paths win.
+app.route('/api/v1', wishlistShareRoutes);
 // workspaceRoutes owns /api/v1/bootstrap, /projects, /lists, /columns, /tasks,
 // /subtasks. Mounted last so the more specific groups above win.
 app.route('/api/v1', workspaceRoutes);

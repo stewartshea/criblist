@@ -85,6 +85,7 @@ const listSchema = z.object({
   id: z.number().int(),
   projectId: z.number().int().nullish(),
   title: z.string().min(1),
+  description: nullableString,
   icon: nullableString,
   color: nullableString,
   visibility: visibilitySchema.default('family'),
@@ -97,6 +98,11 @@ const listSchema = z.object({
   position: z.number().default(0),
   createdAt: nullableString,
   updatedAt: nullableString,
+  // Public wishlist / registry sharing (see api/src/routes/wishlists.ts).
+  publicShareToken: nullableString,
+  publicAllowClaims: z.boolean().default(true),
+  publicHideClaims: z.boolean().default(false),
+  publicSharedAt: nullableString,
 });
 
 const COLUMN_ROLE = z.enum(['default', 'done', 'rejected']);
@@ -153,6 +159,11 @@ const taskSchema = z.object({
   completed: z.boolean().default(false),
   completedAt: nullableString,
   completedByUserId: nullableString,
+  // Guest claims on a publicly shared list.
+  claimedAt: nullableString,
+  claimedByName: nullableString,
+  claimedNote: nullableString,
+  claimSecretHash: nullableString,
   position: z.number().default(0),
   createdAt: nullableString,
   updatedAt: nullableString,
@@ -356,7 +367,11 @@ export async function buildFamilyExport(
     for (const [k, v] of Object.entries(shaped.customFields)) {
       if (visibleCustomFieldIds.has(Number(k))) filteredValues[k] = v;
     }
-    return { ...shaped, customFields: filteredValues };
+    return {
+      ...shaped,
+      customFields: filteredValues,
+      claimSecretHash: r.claim_secret_hash ?? null,
+    };
   });
 
   // Comments are scoped to the exported (visible) tasks: a comment has no
@@ -623,12 +638,13 @@ export async function restoreFamily(
         customFieldIds.has(id),
       );
       await tx.execute({
-        sql: `INSERT INTO lists (id, project_id, title, icon, color, visibility, owner_user_id, default_view, sort_mode, custom_field_ids_json, source_template_id, archived_at, position, created_at, updated_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        sql: `INSERT INTO lists (id, project_id, title, description, icon, color, visibility, owner_user_id, default_view, sort_mode, custom_field_ids_json, source_template_id, archived_at, position, created_at, updated_at, public_share_token, public_allow_claims, public_hide_claims, public_shared_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         args: [
           l.id,
           projectId !== null && projectIds.has(projectId) ? projectId : null,
           l.title,
+          l.description ?? null,
           l.icon ?? null,
           l.color ?? null,
           l.visibility,
@@ -641,6 +657,10 @@ export async function restoreFamily(
           l.position,
           l.createdAt ?? now,
           l.updatedAt ?? now,
+          l.publicShareToken ?? null,
+          l.publicAllowClaims === false ? 0 : 1,
+          l.publicHideClaims ? 1 : 0,
+          l.publicSharedAt ?? null,
         ],
       });
     }
@@ -678,8 +698,8 @@ export async function restoreFamily(
         if (customFieldIds.has(Number(k))) cleanedFields[k] = v;
       }
       await tx.execute({
-        sql: `INSERT INTO tasks (id, list_id, project_id, column_id, title, notes, visibility, owner_user_id, assigned_to_user_id, priority, starred, my_day_date, due_date, recurrence_rule, labels_json, custom_fields_json, completed, completed_at, completed_by_user_id, position, created_at, updated_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        sql: `INSERT INTO tasks (id, list_id, project_id, column_id, title, notes, visibility, owner_user_id, assigned_to_user_id, priority, starred, my_day_date, due_date, recurrence_rule, labels_json, custom_fields_json, completed, completed_at, completed_by_user_id, position, created_at, updated_at, claimed_at, claimed_by_name, claimed_note, claim_secret_hash)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         args: [
           t.id,
           listId !== null && listIds.has(listId) ? listId : null,
@@ -703,6 +723,10 @@ export async function restoreFamily(
           t.position,
           t.createdAt ?? now,
           t.updatedAt ?? now,
+          t.claimedAt ?? null,
+          t.claimedByName ?? null,
+          t.claimedNote ?? null,
+          t.claimSecretHash ?? null,
         ],
       });
 

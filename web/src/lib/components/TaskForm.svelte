@@ -3,7 +3,7 @@
 	// right-hand panel. Edits are optimistic and persisted by the store; the
 	// title / notes / new-label fields keep local state so typing is never
 	// clobbered by a store round-trip.
-	import { X, Trash2, Sun, Star, Check, Plus, Lock, Users, Flag, User as UserIcon, Tag, CalendarDays, ChevronLeft, ChevronRight, Loader2, MessageSquare, Send, Link2 } from 'lucide-svelte';
+	import { X, Trash2, Sun, Star, Check, Plus, Lock, Users, Flag, User as UserIcon, Tag, CalendarDays, ChevronLeft, ChevronRight, Loader2, MessageSquare, Send, Link2, Gift, Eye, EyeOff } from 'lucide-svelte';
 	import {
 		allLabels,
 		appStore,
@@ -13,8 +13,10 @@
 		customFieldsForTask,
 		labelsForContainer,
 		subtaskActions,
-		taskActions
+		taskActions,
+		wishlistActions
 	} from '$lib/stores/app';
+	import { uiStore, uiActions } from '$lib/stores/ui';
 	import { calendarStore, calendarActions, availabilityFor } from '$lib/stores/calendar';
 	import {
 		canonicalLabel,
@@ -35,6 +37,11 @@
 
 	$: task = $appStore.tasks.find((t) => t.id === taskId) ?? null;
 	$: container = task ? containerOf($appStore, task) : null;
+	// A guest claim on a publicly shared list. Hidden entirely while Surprise
+	// mode is on, unless the owner has revealed claims this session.
+	$: isPublicList = container?.kind === 'list' && Boolean(container.isPublic);
+	$: claimHidden = Boolean(container?.publicHideClaims) && !$uiStore.revealClaims;
+	$: claimLabel = task?.claimedByName ? `Claimed by ${task.claimedByName}` : 'Claimed';
 	$: columns = columnsFor(container);
 	$: memberOptions = $appStore.members.filter((m) => m.userId);
 	// Suggest labels already used here first, then workspace-wide, minus the
@@ -525,6 +532,45 @@
 				</button>
 			</div>
 		</div>
+
+		{#if task.claimedAt && isPublicList}
+			<div class="rounded-xl border border-ok-line bg-ok/60 p-3">
+				{#if claimHidden}
+					<div class="flex items-center gap-2">
+						<EyeOff size={16} strokeWidth={2.4} class="shrink-0 text-ink-soft" />
+						<span class="text-sm font-semibold text-ink">A guest claimed this item</span>
+					</div>
+					<p class="mt-1.5 text-xs text-ink-soft">
+						Surprise mode is on, so claim details are hidden.
+					</p>
+					<button
+						type="button"
+						class="mt-2 inline-flex h-9 items-center gap-1.5 rounded-lg border border-line-soft bg-surface px-3 text-xs font-semibold text-ink hover:bg-surface2"
+						on:click={() => uiActions.setRevealClaims(true)}
+					>
+						<Eye size={14} strokeWidth={2.4} /> Reveal claims
+					</button>
+				{:else}
+					<div class="flex flex-wrap items-center gap-2">
+						<Gift size={16} strokeWidth={2.4} class="shrink-0 text-ok-text" />
+						<span class="text-sm font-bold text-ok-text">{claimLabel}</span>
+						{#if task.claimedAt}
+							<span class="text-[11px] text-ink-soft">{formatRelative(task.claimedAt)}</span>
+						{/if}
+						<button
+							type="button"
+							class="ml-auto inline-flex h-9 items-center gap-1.5 rounded-lg border border-danger-line bg-danger px-3 text-xs font-semibold text-danger-text hover:opacity-90"
+							on:click={() => wishlistActions.clearClaim(task.id)}
+						>
+							<X size={13} strokeWidth={2.6} /> Clear claim
+						</button>
+					</div>
+					{#if task.claimedNote}
+						<p class="mt-2 whitespace-pre-wrap text-sm text-ink">{task.claimedNote}</p>
+					{/if}
+				{/if}
+			</div>
+		{/if}
 
 		<div class="grid grid-cols-2 gap-3">
 			<div>

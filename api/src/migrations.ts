@@ -167,6 +167,34 @@ export const REGISTRY_MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_calendar_tokens_user ON calendar_tokens(family_id, user_id);
     `,
   },
+  {
+    // Public shareable wishlist / registry links (`cl_wish_…`). Like the MCP and
+    // calendar tokens above, a presented `GET /api/wish/:token` must resolve to
+    // (family_id, list_id) *before* any family SQLCipher file is opened, so this
+    // is routing data and lives in the registry.
+    //
+    // Only the SHA-256 hex digest is stored here; the plaintext link token is
+    // kept (encrypted) on the list row inside the family DB so the owner/family
+    // can copy the full link at any time without regenerating it. Revocation is
+    // a soft delete (`revoked_at`) so the audit trail survives.
+    version: 5,
+    name: 'registry-wishlist-shares',
+    sql: `
+      CREATE TABLE IF NOT EXISTS wishlist_shares (
+        id            TEXT PRIMARY KEY,
+        family_id     TEXT NOT NULL REFERENCES families(family_id),
+        list_id       INTEGER NOT NULL,
+        owner_user_id TEXT NOT NULL,
+        token_hash    TEXT NOT NULL UNIQUE,
+        token_prefix  TEXT NOT NULL,
+        created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+        last_used_at  TEXT,
+        revoked_at    TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_wishlist_shares_family ON wishlist_shares(family_id);
+      CREATE INDEX IF NOT EXISTS idx_wishlist_shares_list ON wishlist_shares(family_id, list_id);
+    `,
+  },
 ];
 
 // ---------------------------------------------------------------------------
@@ -638,6 +666,58 @@ export const FAMILY_MIGRATIONS: Migration[] = [
       }
       if (!has('temperature_unit')) {
         raw.exec("ALTER TABLE households ADD COLUMN temperature_unit TEXT NOT NULL DEFAULT 'fahrenheit'");
+      }
+    },
+  },
+  {
+    // Public shareable wishlists & registries (Babylist-style).
+    //
+    // A list can mint a public, unlisted `/w/:token` link that guests open
+    // without an account. The full link token lives here, encrypted at rest in
+    // the family SQLCipher file (so the owner/family can copy it any time);
+    // `registry.wishlist_shares` holds only its SHA-256 hash for routing.
+    //
+    // `public_allow_claims` lets guests mark items "I got this" so nobody buys a
+    // duplicate. `public_hide_claims` is "Surprise mode": guests still see what
+    // is taken, but the list owner's view hides claim badges until they reveal
+    // them. Each claim records who/why plus a hashed per-claim secret so the
+    // guest can undo their own claim without an account.
+    //
+    // Guarded with `run` because SQLite has no ADD COLUMN IF NOT EXISTS.
+    version: 9,
+    name: 'family-wishlists',
+    run: (raw) => {
+      const listColumns = raw.pragma('table_info(lists)') as Array<{ name: string }>;
+      const listHas = (name: string) => listColumns.some((c) => c.name === name);
+      if (!listHas('description')) {
+        raw.exec('ALTER TABLE lists ADD COLUMN description TEXT');
+      }
+      if (!listHas('public_share_token')) {
+        raw.exec('ALTER TABLE lists ADD COLUMN public_share_token TEXT');
+      }
+      if (!listHas('public_allow_claims')) {
+        raw.exec('ALTER TABLE lists ADD COLUMN public_allow_claims INTEGER NOT NULL DEFAULT 1');
+      }
+      if (!listHas('public_hide_claims')) {
+        raw.exec('ALTER TABLE lists ADD COLUMN public_hide_claims INTEGER NOT NULL DEFAULT 0');
+      }
+      if (!listHas('public_shared_at')) {
+        raw.exec('ALTER TABLE lists ADD COLUMN public_shared_at TEXT');
+      }
+
+      const taskColumns = raw.pragma('table_info(tasks)') as Array<{ name: string }>;
+      const taskHas = (name: string) => taskColumns.some((c) => c.name === name);
+      if (!taskHas('claimed_at')) {
+        raw.exec('ALTER TABLE tasks ADD COLUMN claimed_at TEXT');
+      }
+      if (!taskHas('claimed_by_name')) {
+        raw.exec('ALTER TABLE tasks ADD COLUMN claimed_by_name TEXT');
+      }
+      if (!taskHas('claimed_note')) {
+        raw.exec('ALTER TABLE tasks ADD COLUMN claimed_note TEXT');
+      }
+      if (!taskHas('claim_secret_hash')) {
+        raw.exec('ALTER TABLE tasks ADD COLUMN claim_secret_hash TEXT');
       }
     },
   },
