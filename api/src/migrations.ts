@@ -721,4 +721,46 @@ export const FAMILY_MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    // Per-user daily/weekly email digest preferences.
+    //
+    // One row per account, keyed by user_id. Every row is inside the family's
+    // encrypted namespace, so it inherits the same tenant boundary as the rest
+    // of the file; the digest itself still applies the inner visibility
+    // predicate (`visibility = 'family' OR owner_user_id = ?`) so a member can
+    // never receive another member's private tasks.
+    //
+    // `delivery_hour` (0..23) and `weekly_day` (0..6, 0 = Sunday) are evaluated
+    // in the household's configured IANA timezone. `approaching_days` is the
+    // lookahead window for "coming up" tasks. The include_* flags pick which
+    // sections appear, and `skip_when_empty` suppresses a digest with nothing
+    // to show. `last_daily_sent_date` / `last_weekly_sent_date` (local
+    // `YYYY-MM-DD`) are the idempotency guard so a sweep that runs every few
+    // minutes never sends the same digest twice in one day.
+    version: 10,
+    name: 'family-email-notifications',
+    sql: `
+      CREATE TABLE IF NOT EXISTS notification_preferences (
+        user_id                TEXT PRIMARY KEY,
+        daily_enabled          INTEGER NOT NULL DEFAULT 0,
+        weekly_enabled         INTEGER NOT NULL DEFAULT 0,
+        delivery_hour          INTEGER NOT NULL DEFAULT 7 CHECK (delivery_hour >= 0 AND delivery_hour <= 23),
+        weekly_day             INTEGER NOT NULL DEFAULT 1 CHECK (weekly_day >= 0 AND weekly_day <= 6),
+        scope                  TEXT NOT NULL DEFAULT 'all'
+                               CHECK (scope IN ('all', 'assigned_or_private', 'assigned', 'family')),
+        approaching_days       INTEGER NOT NULL DEFAULT 3 CHECK (approaching_days IN (1, 3, 7, 14)),
+        include_overdue        INTEGER NOT NULL DEFAULT 1,
+        include_approaching    INTEGER NOT NULL DEFAULT 1,
+        include_starred_my_day INTEGER NOT NULL DEFAULT 1,
+        include_weekly_summary INTEGER NOT NULL DEFAULT 1,
+        skip_when_empty        INTEGER NOT NULL DEFAULT 1,
+        last_daily_sent_date   TEXT,
+        last_weekly_sent_date  TEXT,
+        last_sent_at           TEXT,
+        last_error             TEXT,
+        created_at             TEXT NOT NULL,
+        updated_at             TEXT NOT NULL
+      );
+    `,
+  },
 ];
