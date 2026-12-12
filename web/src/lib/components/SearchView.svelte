@@ -5,7 +5,7 @@
 	// reuse `TaskRow` so 1-tap check-off, star, and tap-to-open `TaskSheet` all
 	// work in place. Completed matches are never interleaved with open ones.
 	import { onMount } from 'svelte';
-	import { Search, X, ChevronDown, Lock, Users } from 'lucide-svelte';
+	import { Search, X, ChevronDown, Lock, Users, Globe } from 'lucide-svelte';
 	import { appStore } from '$lib/stores/app';
 	import { uiStore, uiActions } from '$lib/stores/ui';
 	import { containerTitle } from '$lib/format';
@@ -153,6 +153,14 @@
 										<span>{openCount(c)} open</span>
 									</span>
 								</span>
+								{#if c.isPublic}
+									<span
+										class="inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-full bg-accent px-2 text-[10px] font-bold uppercase tracking-wide text-on-accent"
+										title="This list has a live public link"
+									>
+										<Globe size={11} strokeWidth={2.6} /> Public
+									</span>
+								{/if}
 								<span
 									class="inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-full px-2 text-[11px] font-semibold {c.visibility ===
 									'private'

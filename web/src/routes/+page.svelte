@@ -332,6 +332,9 @@
 				{:else}
 					<span class="inline-flex items-center gap-1"><Users size={13} strokeWidth={2.2} /> Family</span>
 				{/if}
+				{#if isPublicList}
+					· <span class="inline-flex items-center gap-1 font-semibold text-ink"><Globe size={13} strokeWidth={2.4} class="text-accent" /> Public link active</span>
+				{/if}
 			</p>
 		</div>
 		<div class="ml-auto flex items-center gap-2">

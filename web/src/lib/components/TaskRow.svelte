@@ -2,7 +2,7 @@
 	// A Wunderlist-style task row: tactile checkbox, title, context badges, and a
 	// one-tap star. Used by ListView for both container and smart views
 	// (showContext adds the container + private/family badges).
-	import { Star, Check, Sun, Lock, Users, CalendarDays, Flag, FileText, Gift } from 'lucide-svelte';
+	import { Star, Check, Sun, Lock, Users, CalendarDays, Flag, FileText, Gift, Globe } from 'lucide-svelte';
 	import { containerOf, taskActions, appStore } from '$lib/stores/app';
 	import { uiActions, uiStore } from '$lib/stores/ui';
 	import { containerTitle, dueTone, formatCustomFieldValue, formatDue, labelColorClass, PRIORITY_LABEL } from '$lib/format';
@@ -93,6 +93,11 @@
 				<span class="{pill} {task.visibility === 'private' ? 'bg-surface2 text-ink-soft' : 'bg-accent-soft text-ink'}">
 					{#if task.visibility === 'private'}<Lock size={11} strokeWidth={2.4} /> Private{:else}<Users size={11} strokeWidth={2.4} /> Family{/if}
 				</span>
+				{#if container?.isPublic}
+					<span class="{pill} bg-accent text-on-accent font-bold uppercase tracking-wide" title="On a publicly shared list">
+						<Globe size={11} strokeWidth={2.6} /> Public
+					</span>
+				{/if}
 			{/if}
 
 			{#if task.claimedAt && !claimHidden}
