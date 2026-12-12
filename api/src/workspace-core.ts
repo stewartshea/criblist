@@ -211,6 +211,7 @@ export function listShape(row: any) {
     id: Number(row.id),
     projectId: row.project_id === null || row.project_id === undefined ? null : Number(row.project_id),
     title: row.title,
+    description: row.description ?? null,
     icon: row.icon ?? null,
     color: row.color ?? null,
     visibility: row.visibility,
@@ -225,6 +226,13 @@ export function listShape(row: any) {
     archivedAt: row.archived_at ?? null,
     deletedAt: row.deleted_at ?? null,
     position: Number(row.position ?? 0),
+    // Public wishlist / registry sharing. `isPublic` is the single flag the UI
+    // keys off to render the unmistakable "Public" indicators.
+    isPublic: row.public_share_token !== null && row.public_share_token !== undefined,
+    publicShareToken: row.public_share_token ?? null,
+    publicAllowClaims: Number(row.public_allow_claims ?? 1) === 1,
+    publicHideClaims: Number(row.public_hide_claims ?? 0) === 1,
+    publicSharedAt: row.public_shared_at ?? null,
     createdAt: row.created_at ?? null,
     updatedAt: row.updated_at ?? null,
   };
@@ -314,6 +322,11 @@ export function taskShape(row: any, subtasks: unknown[] = []) {
     completed: Number(row.completed) === 1,
     completedAt: row.completed_at ?? null,
     completedByUserId: row.completed_by_user_id ?? null,
+    // Guest claims on a publicly shared list. The claim secret hash is never
+    // surfaced — only the fact, who, when, and their optional note.
+    claimedAt: row.claimed_at ?? null,
+    claimedByName: row.claimed_by_name ?? null,
+    claimedNote: row.claimed_note ?? null,
     position: Number(row.position ?? 0),
     createdAt: row.created_at ?? null,
     updatedAt: row.updated_at ?? null,
@@ -404,6 +417,7 @@ export async function createProject(db: SqliteFacade, input: CreateProjectInput)
 
 export interface CreateListInput {
   title: string;
+  description?: string | null;
   projectId?: number | null;
   icon?: string | null;
   color?: string | null;
@@ -422,11 +436,12 @@ export async function createList(db: SqliteFacade, input: CreateListInput): Prom
   const now = isoNow();
   const customFieldIds = normalizeCustomFieldIds(input.customFieldIds ?? []);
   const res = await db.execute({
-    sql: `INSERT INTO lists (project_id, title, icon, color, visibility, owner_user_id, default_view, sort_mode, custom_field_ids_json, source_template_id, position, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    sql: `INSERT INTO lists (project_id, title, description, icon, color, visibility, owner_user_id, default_view, sort_mode, custom_field_ids_json, source_template_id, position, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     args: [
       input.projectId ?? null,
       input.title,
+      input.description ?? null,
       input.icon ?? null,
       input.color ?? null,
       input.visibility ?? 'family',

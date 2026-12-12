@@ -793,6 +793,7 @@ workspaceRoutes.post(
     'json',
     z.object({
       title: z.string().min(1),
+      description: z.string().nullish(),
       projectId: z.number().int().nullish(),
       icon: z.string().nullish(),
       color: z.string().nullish(),
@@ -830,6 +831,7 @@ workspaceRoutes.post(
 
     const id = await createList(db, {
       title: body.title,
+      description: body.description ?? null,
       projectId,
       icon: body.icon ?? null,
       color: body.color ?? null,
@@ -863,6 +865,7 @@ workspaceRoutes.patch(
     'json',
     z.object({
       title: z.string().min(1).optional(),
+      description: z.string().nullish(),
       icon: z.string().nullish(),
       color: z.string().nullish(),
       visibility: VISIBILITY.optional(),
@@ -906,6 +909,7 @@ workspaceRoutes.patch(
       args.push(value);
     };
     if (body.title !== undefined) set('title', body.title);
+    if (body.description !== undefined) set('description', body.description ?? null);
     if (body.icon !== undefined) set('icon', body.icon ?? null);
     if (body.color !== undefined) set('color', body.color ?? null);
     if (body.visibility !== undefined) set('visibility', body.visibility);

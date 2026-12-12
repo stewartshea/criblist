@@ -481,6 +481,61 @@ export const BUILTIN_TEMPLATES: TemplateRecord[] = [
     ],
   }),
   builtin({
+    id: 'builtin:baby-registry-wishlist',
+    title: 'Baby Registry & Wishlist',
+    description:
+      'A shareable registry: add the things you need, then turn on a public link so friends and family can claim items. Uses Cost, Store, and Product Link fields so guests can see a price and buy the right thing.',
+    category: 'Hosting & Events',
+    kind: 'list',
+    icon: 'gift',
+    color: 'accent',
+    customFields: [
+      { key: 'cost', name: 'Cost', fieldType: 'currency' },
+      { key: 'store', name: 'Store', fieldType: 'text' },
+      { key: 'product_link', name: 'Product Link', fieldType: 'url' },
+    ],
+    tasks: [
+      {
+        title: 'Convertible car seat',
+        notes: 'Rear-facing to booster. Any safe, well-reviewed model is perfect — see the link for the one we picked.',
+        labels: ['gear', 'must-have'],
+        priority: 'high',
+        customFields: { cost: 249, store: 'Online', product_link: 'https://example.com/registry/car-seat' },
+        subtasks: ['Check the safety rating', 'Confirm the return window'],
+      },
+      {
+        title: 'Pack of muslin swaddles',
+        notes: 'You can never have too many. Any neutral colors are lovely.',
+        labels: ['clothes'],
+        customFields: { cost: 24, store: 'Local', product_link: 'https://example.com/registry/swaddles' },
+      },
+      {
+        title: 'Sound machine',
+        notes: 'For naps and nighttime. A plug-in one is fine.',
+        labels: ['nursery'],
+        customFields: { cost: 39, store: 'Online', product_link: 'https://example.com/registry/sound-machine' },
+      },
+      {
+        title: 'Diaper pail + refills',
+        notes: 'The kind that actually keeps the smell in. Refill packs welcome.',
+        labels: ['must-have'],
+        customFields: { cost: 55, store: 'Local' },
+      },
+      {
+        title: 'Board books bundle',
+        notes: 'Sturdy little books for tiny hands — anything with animals or trucks.',
+        labels: ['books'],
+        customFields: { cost: 30, store: 'Local' },
+      },
+      {
+        title: 'Nursing / feeding pillow',
+        notes: 'A supportive one with a washable cover.',
+        labels: ['feeding'],
+        customFields: { cost: 45, store: 'Online', product_link: 'https://example.com/registry/feeding-pillow' },
+      },
+    ],
+  }),
+  builtin({
     id: 'builtin:emergency-kit-audit',
     title: 'Emergency Kit Audit',
     description: 'Check and refresh the household emergency supplies.',

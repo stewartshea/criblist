@@ -38,6 +38,11 @@ interface UiState {
 	previousSelection: Selection | null;
 	/** Bumped to ask SearchView to focus its input (e.g. Cmd/Ctrl+K). */
 	searchFocusAt: number;
+	/**
+	 * Session-only: when a list is in "Surprise mode" (`publicHideClaims`), the
+	 * owner's claim badges are hidden until they reveal them. Never persisted.
+	 */
+	revealClaims: boolean;
 }
 
 /** The default sort for a smart view: due date first, matching the server's order. */
@@ -89,7 +94,8 @@ export const uiStore = writable<UiState>({
 	// Search state is session-only: a fresh load always starts empty.
 	searchQuery: '',
 	previousSelection: null,
-	searchFocusAt: 0
+	searchFocusAt: 0,
+	revealClaims: false
 });
 
 function persist(state: UiState): void {
@@ -254,6 +260,10 @@ export const uiActions = {
 	},
 	toggleWide() {
 		uiStore.update((s) => ({ ...s, wideView: !s.wideView }));
+	},
+	/** Reveal (or re-hide) surprise-mode claims for the current session. */
+	setRevealClaims(revealClaims: boolean) {
+		uiStore.update((s) => ({ ...s, revealClaims }));
 	},
 	openMobileNav() {
 		uiStore.update((s) => ({ ...s, mobileNavOpen: true }));

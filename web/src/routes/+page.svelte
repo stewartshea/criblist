@@ -15,8 +15,15 @@
 		ListChecks,
 		KanbanSquare,
 		Maximize2,
-		Minimize2
+		Minimize2,
+		Globe,
+		Share2,
+		Copy,
+		ExternalLink,
+		Eye,
+		EyeOff
 	} from 'lucide-svelte';
+	import { browser } from '$app/environment';
 	import { uiStore, uiActions, smartSortMode } from '$lib/stores/ui';
 	import {
 		appStore,
@@ -40,6 +47,8 @@
 	import CalendarView from '$lib/components/CalendarView.svelte';
 	import MyDayBriefing from '$lib/components/MyDayBriefing.svelte';
 	import SaveTemplateModal from '$lib/components/SaveTemplateModal.svelte';
+	import ShareWishlistModal from '$lib/components/ShareWishlistModal.svelte';
+	import { notify } from '$lib/stores/feedback';
 	import { SMART_VIEW_ICONS, type IconComponent } from '$lib/icons';
 	import { containerTitle, formatCost } from '$lib/format';
 	import { SORT_MODE_OPTIONS } from '$lib/sort';
@@ -154,6 +163,31 @@
 	let saveOpen = false;
 	let saveMode: 'save' | 'update' = 'save';
 	let saveTemplate: TemplateRecord | null = null;
+	let shareOpen = false;
+
+	// Public wishlist link (lists only).
+	$: isPublicList = container?.kind === 'list' && Boolean(container.isPublic);
+	$: shareUrl =
+		browser && container?.publicShareToken
+			? `${window.location.origin}/w/${container.publicShareToken}`
+			: '';
+
+	function openShare() {
+		menuOpen = false;
+		shareOpen = true;
+	}
+	async function copyShareLink() {
+		if (!shareUrl) return;
+		try {
+			await navigator.clipboard.writeText(shareUrl);
+			notify('Public link copied.');
+		} catch {
+			notify('Copy failed — open Manage to copy the link.');
+		}
+	}
+	function toggleRevealClaims() {
+		uiActions.setRevealClaims(!$uiStore.revealClaims);
+	}
 
 	// A family container can only attach family-shared custom fields.
 	$: editCompatibleFields = $appStore.customFields.filter(
@@ -298,9 +332,34 @@
 				{:else}
 					<span class="inline-flex items-center gap-1"><Users size={13} strokeWidth={2.2} /> Family</span>
 				{/if}
+				{#if isPublicList}
+					· <span class="inline-flex items-center gap-1 font-semibold text-ink"><Globe size={13} strokeWidth={2.4} class="text-accent" /> Public link active</span>
+				{/if}
 			</p>
 		</div>
 		<div class="ml-auto flex items-center gap-2">
+			{#if container.kind === 'list'}
+				{#if isPublicList}
+					<button
+						type="button"
+						class="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-accent px-3.5 text-sm font-bold text-on-accent shadow-sm"
+						on:click={openShare}
+						title="This list has a live public link"
+						aria-label="Public wishlist link active — manage"
+					>
+						<Globe size={15} strokeWidth={2.4} /> Public
+					</button>
+				{:else}
+					<button
+						type="button"
+						class="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-line-soft bg-surface px-3 text-sm font-semibold text-ink hover:bg-surface2"
+						on:click={openShare}
+						title="Share this list as a public wishlist"
+					>
+						<Share2 size={15} strokeWidth={2.2} /> Share
+					</button>
+				{/if}
+			{/if}
 			<label class="sr-only" for="sort-mode">Sort tasks</label>
 			<select
 				id="sort-mode"
@@ -355,6 +414,11 @@
 					<!-- svelte-ignore a11y-no-static-element-interactions -->
 					<div class="fixed inset-0 z-30" on:click={() => (menuOpen = false)} aria-hidden="true"></div>
 					<div class="absolute right-0 z-40 mt-1 w-60 overflow-hidden rounded-xl border border-line-soft bg-surface py-1 shadow-soft">
+						{#if container.kind === 'list'}
+							<button type="button" class="flex w-full min-h-[44px] items-center gap-2 px-4 text-left text-sm text-ink hover:bg-surface2" on:click={openShare}>
+								{#if isPublicList}<Globe size={15} strokeWidth={2.2} /> Public link…{:else}<Share2 size={15} strokeWidth={2.2} /> Share as wishlist…{/if}
+							</button>
+						{/if}
 						<button type="button" class="flex w-full min-h-[44px] items-center gap-2 px-4 text-left text-sm text-ink hover:bg-surface2" on:click={openSaveTemplate}>
 							<LayoutTemplate size={15} strokeWidth={2.2} /> Save as template
 						</button>
@@ -379,6 +443,55 @@
 			</div>
 		</div>
 	</header>
+
+	{#if isPublicList}
+		<div class="mb-4 flex flex-wrap items-center gap-2 rounded-xl border border-accent bg-accent-soft/70 px-3.5 py-2.5 text-sm text-ink">
+			<Globe size={16} strokeWidth={2.4} class="shrink-0 text-accent" />
+			<div class="min-w-0">
+				<p class="font-semibold">Public Wishlist Link Active</p>
+				<p class="text-xs text-ink-soft">Anyone with the link can view this list and claim items.</p>
+			</div>
+			{#if container.publicHideClaims}
+				<span class="inline-flex items-center gap-1 rounded-full border border-accent bg-surface px-2 py-0.5 text-[11px] font-bold text-ink">
+					<EyeOff size={11} strokeWidth={2.6} /> Surprise mode on: claims are hidden
+				</span>
+				<button
+					type="button"
+					class="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line-soft bg-surface px-2.5 text-xs font-semibold text-ink-soft hover:text-ink"
+					on:click={toggleRevealClaims}
+					aria-pressed={$uiStore.revealClaims}
+				>
+					{#if $uiStore.revealClaims}<EyeOff size={13} strokeWidth={2.4} /> Hide claims{:else}<Eye size={13} strokeWidth={2.4} /> Reveal claims{/if}
+				</button>
+			{/if}
+			<div class="ml-auto flex flex-wrap items-center gap-2">
+				<button
+					type="button"
+					class="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line-soft bg-surface px-3 text-xs font-semibold text-ink hover:bg-surface2"
+					on:click={copyShareLink}
+				>
+					<Copy size={13} strokeWidth={2.4} /> Copy link
+				</button>
+				{#if shareUrl}
+					<a
+						href={shareUrl}
+						target="_blank"
+						rel="noopener noreferrer"
+						class="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line-soft bg-surface px-3 text-xs font-semibold text-ink hover:bg-surface2"
+					>
+						<ExternalLink size={13} strokeWidth={2.4} /> Preview
+					</a>
+				{/if}
+				<button
+					type="button"
+					class="inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-semibold text-on-primary"
+					on:click={openShare}
+				>
+					Manage
+				</button>
+			</div>
+		</div>
+	{/if}
 
 	{#if effectiveView === 'board'}
 		<KanbanBoard
@@ -507,3 +620,5 @@
 	template={saveTemplate}
 	onClose={() => (saveOpen = false)}
 />
+
+<ShareWishlistModal open={shareOpen} {container} onClose={() => (shareOpen = false)} />

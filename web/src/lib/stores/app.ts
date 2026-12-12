@@ -18,12 +18,14 @@ import {
 	startOutboxSync,
 	subtasksAPI,
 	tasksAPI,
+	wishlistShareAPI,
 	type ContainerCreate,
 	type CustomFieldCreate,
 	type CustomFieldUpdate,
 	type ProjectUpdate,
 	type TaskCreate,
-	type TaskUpdate
+	type TaskUpdate,
+	type WishlistShareSettings
 } from '$lib/api';
 import type {
 	Column,
@@ -1022,6 +1024,78 @@ export const containerActions = {
 			await columnsAPI.remove(columnId);
 		} catch (err) {
 			fail(errorMessage(err, 'Could not delete the column.'));
+		}
+	}
+};
+
+// ---------------------------------------------------------------------------
+// Public wishlist / registry sharing
+// ---------------------------------------------------------------------------
+
+/** Swap one list in the store with the server's fresh copy. */
+function replaceContainer(next: Container): void {
+	appStore.update((s) => ({
+		...s,
+		containers: s.containers.map((c) =>
+			c.kind === next.kind && c.id === next.id ? { ...next, kind: c.kind } : c
+		)
+	}));
+}
+
+export const wishlistActions = {
+	/** Enable (or regenerate) a list's public link; returns the absolute URL. */
+	async enable(
+		listId: number,
+		body: WishlistShareSettings & { regenerate?: boolean } = {}
+	): Promise<string | null> {
+		try {
+			const res = await wishlistShareAPI.enable(listId, body);
+			replaceContainer({ ...res.list, kind: 'list' });
+			notify(body.regenerate ? 'New public link created.' : 'Public link is live.');
+			return res.shareUrl;
+		} catch (err) {
+			fail(errorMessage(err, 'Could not update the public link.'));
+			return null;
+		}
+	},
+
+	/** Update the welcome note and claim settings. */
+	async update(listId: number, body: WishlistShareSettings): Promise<boolean> {
+		try {
+			const list = await wishlistShareAPI.update(listId, body);
+			replaceContainer({ ...list, kind: 'list' });
+			return true;
+		} catch (err) {
+			fail(errorMessage(err, 'Could not save the wishlist settings.'));
+			return false;
+		}
+	},
+
+	/** Revoke the public link. */
+	async revoke(listId: number): Promise<boolean> {
+		try {
+			const list = await wishlistShareAPI.revoke(listId);
+			replaceContainer({ ...list, kind: 'list' });
+			notify('Public link turned off.');
+			return true;
+		} catch (err) {
+			fail(errorMessage(err, 'Could not turn off the public link.'));
+			return false;
+		}
+	},
+
+	/** The owner/family clears a guest's claim on a task. */
+	async clearClaim(taskId: number): Promise<void> {
+		const prev = get(appStore).tasks.find((t) => t.id === taskId);
+		if (!prev) return;
+		taskPatch(taskId, { claimedAt: null, claimedByName: null, claimedNote: null });
+		try {
+			const saved = await wishlistShareAPI.clearClaim(taskId);
+			replaceTask(taskId, saved);
+			notify('Claim cleared.');
+		} catch (err) {
+			taskPatch(taskId, prev);
+			fail(errorMessage(err, 'Could not clear the claim.'));
 		}
 	}
 };

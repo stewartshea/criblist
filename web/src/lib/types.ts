@@ -410,6 +410,12 @@ export interface Task {
 	commentCount?: number;
 	/** The most recent feedback comment, or null (from the bootstrap snapshot). */
 	latestComment?: TaskComment | null;
+	// ---------------------------------------------------------------------
+	// Guest claims on a publicly shared list (see api/src/routes/wishlists.ts)
+	// ---------------------------------------------------------------------
+	claimedAt?: string | null;
+	claimedByName?: string | null;
+	claimedNote?: string | null;
 	/** Optimistic rows render dimmed until the server confirms them. */
 	_pending?: boolean;
 }
@@ -440,6 +446,18 @@ export interface Container {
 	archivedAt?: string | null;
 	/** The custom template this container was instantiated from, or null. */
 	sourceTemplateId?: number | null;
+	// ---------------------------------------------------------------------
+	// Public wishlist / registry sharing (lists only; see api/src/routes/wishlists.ts)
+	// ---------------------------------------------------------------------
+	/** True while a public `/w/:token` link is live. The UI keys its Public indicators off this. */
+	isPublic?: boolean;
+	/** The full share token (only present while public). */
+	publicShareToken?: string | null;
+	/** Whether guests may claim ("I got this") items. */
+	publicAllowClaims?: boolean;
+	/** Surprise mode: hide claim badges from the owner until they reveal them. */
+	publicHideClaims?: boolean;
+	publicSharedAt?: string | null;
 	_pending?: boolean;
 }
 
@@ -450,6 +468,67 @@ export interface Counts {
 	assignedToMe: number;
 	upcoming: number;
 	completed: number;
+}
+
+// ---------------------------------------------------------------------------
+// Public wishlist / registry guest view (see api/src/routes/wishlists.ts)
+// A sanitized, unauthenticated payload: no internal user ids, emails, or
+// custom fields that are not attached to the list.
+// ---------------------------------------------------------------------------
+
+export interface WishlistPublicCustomField {
+	id: number;
+	key: string;
+	name: string;
+	fieldType: CustomFieldType;
+}
+
+export interface WishlistPublicColumn {
+	id: number;
+	title: string;
+	role: ColumnRole;
+	position: number;
+}
+
+export interface WishlistPublicTask {
+	id: number;
+	title: string;
+	notes: string | null;
+	priority: Priority;
+	dueDate: string | null;
+	labels: string[];
+	columnId: number | null;
+	position: number;
+	completed: boolean;
+	customFields: CustomFieldValues;
+	subtasks: Subtask[];
+	claimed: boolean;
+	claimedAt: string | null;
+	claimedByName: string | null;
+	/** True when the caller holds this claim's secret (its own claim). */
+	claimedByMe: boolean;
+	/** Only returned to the guest who holds the claim's secret. */
+	claimedNote: string | null;
+}
+
+export interface WishlistPublic {
+	title: string;
+	description: string | null;
+	icon: string | null;
+	color: string | null;
+	ownerFirstName: string | null;
+	allowClaims: boolean;
+	hideClaims: boolean;
+	sharedAt: string | null;
+	columns: WishlistPublicColumn[];
+	customFields: WishlistPublicCustomField[];
+	availableCount: number;
+	claimedCount: number;
+	tasks: WishlistPublicTask[];
+}
+
+export interface WishlistPublicResponse {
+	wishlist: WishlistPublic;
 }
 
 export const DEFAULT_LIST_COLUMNS = ['To Do', 'Doing', 'Done'] as const;

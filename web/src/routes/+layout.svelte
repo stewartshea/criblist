@@ -78,10 +78,14 @@
 	}
 
 	const PUBLIC_PATHS = new Set(['/login', '/join']);
+	/** Routes reachable without a session: auth pages and public wishlist links. */
+	function isPublicPath(p: string): boolean {
+		return PUBLIC_PATHS.has(p) || p.startsWith('/w/');
+	}
 
 	// Auth guard.
 	$: if (browser && $authStore.loading === false && path) {
-		if (!$authStore.isAuthenticated && !PUBLIC_PATHS.has(path)) goto('/login');
+		if (!$authStore.isAuthenticated && !isPublicPath(path)) goto('/login');
 		else if ($authStore.isAuthenticated && path === '/login') goto('/');
 	}
 
@@ -105,7 +109,7 @@
 		if (path !== '/') goto('/');
 	}
 
-	$: standalone = path === '/login' || path === '/join';
+	$: standalone = path === '/login' || path === '/join' || path.startsWith('/w/');
 
 	// Platform-aware hint for the desktop search pill.
 	let isMac = false;

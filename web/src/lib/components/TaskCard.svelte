@@ -3,9 +3,9 @@
 	// from the board. The metadata row is compact and readable — an optional cost
 	// badge, up to three label badges (with a +N overflow), a 2-line notes
 	// preview, a link indicator, and any feedback count — never a pill wall.
-	import { Star, CalendarDays, Check, Lock, Users, MoveRight, Link2, MessageSquare } from 'lucide-svelte';
-	import { appStore, taskActions } from '$lib/stores/app';
-	import { uiActions } from '$lib/stores/ui';
+	import { Star, CalendarDays, Check, Lock, Users, MoveRight, Link2, MessageSquare, Gift } from 'lucide-svelte';
+	import { appStore, containerOf, taskActions } from '$lib/stores/app';
+	import { uiActions, uiStore } from '$lib/stores/ui';
 	import {
 		dueTone,
 		extractSafeUrls,
@@ -46,6 +46,10 @@
 	$: hasLink = extractSafeUrls(task.notes).length > 0 || fieldBadges.some((b) => b.url !== null);
 	$: latestComment = task.latestComment ?? null;
 	$: commentCount = task.commentCount ?? 0;
+	// Guest-claim badge: hidden in Surprise mode until the owner reveals claims.
+	$: claimContainer = containerOf($appStore, task);
+	$: claimHidden = Boolean(claimContainer?.publicHideClaims) && !$uiStore.revealClaims;
+	$: claimLabel = task.claimedByName ? `Claimed by ${task.claimedByName}` : 'Claimed';
 
 	function open() {
 		uiActions.openSheet(task.id);
@@ -169,6 +173,15 @@
 		{#if commentCount > 0}
 			<span class="inline-flex h-6 items-center gap-1 rounded-full bg-surface2 px-2 text-[11px] font-semibold text-ink-soft" title="Feedback notes">
 				<MessageSquare size={11} strokeWidth={2.4} /> {commentCount}
+			</span>
+		{/if}
+
+		{#if task.claimedAt && !claimHidden}
+			<span
+				class="inline-flex h-6 items-center gap-1 rounded-full border border-ok-line bg-ok px-2 text-[11px] font-bold text-ok-text"
+				title={task.claimedNote ?? claimLabel}
+			>
+				<Gift size={11} strokeWidth={2.6} /> {claimLabel}
 			</span>
 		{/if}
 
