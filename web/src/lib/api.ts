@@ -27,9 +27,13 @@ import type {
 	CustomField,
 	CustomFieldType,
 	CustomFieldValues,
+	DigestCadence,
+	DigestTestResponse,
 	Family,
 	InstantiateTemplateResponse,
 	Member,
+	NotificationPreferences,
+	NotificationPreferencesResponse,
 	Priority,
 	SortMode,
 	Subtask,
@@ -466,6 +470,39 @@ export const weatherAPI = {
 		api
 			.put<{ location: WeatherLocation; temperatureUnit: TemperatureUnit }>('/weather/location', body)
 			.then((r) => r.data)
+};
+
+// ---------------------------------------------------------------------------
+// Email notification digests (see api/src/routes/notifications.ts)
+// ---------------------------------------------------------------------------
+
+export type NotificationPreferencesUpdate = Partial<
+	Pick<
+		NotificationPreferences,
+		| 'dailyEnabled'
+		| 'weeklyEnabled'
+		| 'deliveryHour'
+		| 'weeklyDay'
+		| 'scope'
+		| 'approachingDays'
+		| 'includeOverdue'
+		| 'includeApproaching'
+		| 'includeStarredMyDay'
+		| 'includeWeeklySummary'
+		| 'skipWhenEmpty'
+	>
+>;
+
+export const notificationsAPI = {
+	/** The caller's digest preferences plus the household timezone and SMTP state. */
+	getPreferences: () =>
+		api.get<NotificationPreferencesResponse>('/notifications/preferences').then((r) => r.data),
+	/** Partial, validated update. */
+	updatePreferences: (body: NotificationPreferencesUpdate) =>
+		api.put<NotificationPreferencesResponse>('/notifications/preferences', body).then((r) => r.data),
+	/** Send a preview digest to the caller right now. */
+	sendTest: (cadence: DigestCadence) =>
+		api.post<DigestTestResponse>('/notifications/test', { cadence }).then((r) => r.data)
 };
 
 // ---------------------------------------------------------------------------

@@ -2,7 +2,16 @@
 	import { onMount } from 'svelte';
 	import { browser } from '$app/environment';
 	import { goto } from '$app/navigation';
-	import { familiesAPI, flushOutbox, refreshOutboxCount, outboxCount, mcpTokensAPI, calendarsAPI, weatherAPI } from '$lib/api';
+	import {
+		familiesAPI,
+		flushOutbox,
+		refreshOutboxCount,
+		outboxCount,
+		mcpTokensAPI,
+		calendarsAPI,
+		weatherAPI,
+		notificationsAPI
+	} from '$lib/api';
 	import { appStore, customFieldActions, loadApp, resetApp } from '$lib/stores/app';
 	import { calendarActions } from '$lib/stores/calendar';
 	import { authActions } from '$lib/stores/auth';
@@ -34,7 +43,8 @@
 		Pencil,
 		X,
 		MapPin,
-		CloudSun
+		CloudSun,
+		Bell
 	} from 'lucide-svelte';
 	import { DOCS_URL, SUPPORT_URL, SECURITY_URL } from '$lib/links';
 	import type { Invitation, McpToken } from '$lib/api';
@@ -47,6 +57,9 @@
 		type CalendarTokenSummary,
 		type CustomField,
 		type CustomFieldType,
+		type DigestCadence,
+		type NotificationPreferences,
+		type NotificationScope,
 		type TemperatureUnit,
 		type Visibility,
 		type WeatherLocationOption
@@ -473,6 +486,96 @@
 		}
 	}
 
+	// ── Email notification digests ──────────────────────────────────────────
+	let notifPrefs: NotificationPreferences | null = null;
+	let notifTimezone = '';
+	let notifSmtpConfigured = false;
+	let savingNotif = false;
+	let sendingPreview = false;
+
+	const NOTIF_SCOPE_OPTIONS: { value: NotificationScope; label: string }[] = [
+		{ value: 'all', label: 'All my visible tasks (family + my private)' },
+		{ value: 'assigned_or_private', label: 'Assigned to me + my private tasks' },
+		{ value: 'assigned', label: 'Only tasks assigned to me' },
+		{ value: 'family', label: 'Family shared tasks only' }
+	];
+	const NOTIF_APPROACHING_OPTIONS = [
+		{ value: 1, label: 'Today & tomorrow' },
+		{ value: 3, label: 'Next 3 days' },
+		{ value: 7, label: 'Next 7 days' },
+		{ value: 14, label: 'Next 14 days' }
+	];
+	const NOTIF_WEEKDAYS = [
+		'Sunday',
+		'Monday',
+		'Tuesday',
+		'Wednesday',
+		'Thursday',
+		'Friday',
+		'Saturday'
+	];
+	const NOTIF_HOURS = Array.from({ length: 24 }, (_, h) => ({
+		value: h,
+		label: `${String(h).padStart(2, '0')}:00`
+	}));
+
+	async function loadNotifications() {
+		try {
+			const data = await notificationsAPI.getPreferences();
+			notifPrefs = data.preferences;
+			notifTimezone = data.timezone;
+			notifSmtpConfigured = data.smtpConfigured;
+		} catch {
+			notifPrefs = null;
+		}
+	}
+
+	async function saveNotifications() {
+		if (!notifPrefs) return;
+		savingNotif = true;
+		try {
+			const data = await notificationsAPI.updatePreferences({
+				dailyEnabled: notifPrefs.dailyEnabled,
+				weeklyEnabled: notifPrefs.weeklyEnabled,
+				deliveryHour: notifPrefs.deliveryHour,
+				weeklyDay: notifPrefs.weeklyDay,
+				scope: notifPrefs.scope,
+				approachingDays: notifPrefs.approachingDays,
+				includeOverdue: notifPrefs.includeOverdue,
+				includeApproaching: notifPrefs.includeApproaching,
+				includeStarredMyDay: notifPrefs.includeStarredMyDay,
+				includeWeeklySummary: notifPrefs.includeWeeklySummary,
+				skipWhenEmpty: notifPrefs.skipWhenEmpty
+			});
+			notifPrefs = data.preferences;
+			notifTimezone = data.timezone;
+			notifSmtpConfigured = data.smtpConfigured;
+			notify('Notification preferences saved.');
+		} catch (err) {
+			fail(calError(err, 'Could not save your notification preferences.'));
+		} finally {
+			savingNotif = false;
+		}
+	}
+
+	async function sendPreviewDigest() {
+		if (!notifPrefs) return;
+		const cadence: DigestCadence = notifPrefs.dailyEnabled
+			? 'daily'
+			: notifPrefs.weeklyEnabled
+				? 'weekly'
+				: 'daily';
+		sendingPreview = true;
+		try {
+			const res = await notificationsAPI.sendTest(cadence);
+			notify(`${res.message} ${res.counts.total} task${res.counts.total === 1 ? '' : 's'} included.`);
+		} catch (err) {
+			fail(calError(err, 'Could not send the preview digest.'));
+		} finally {
+			sendingPreview = false;
+		}
+	}
+
 	$: mcpOrigin = browser ? window.location.origin : 'http://localhost:3011';
 	$: mcpConfig = newToken
 		? `{
@@ -775,6 +878,7 @@
 		void loadMcpTokens();
 		void loadCalendars();
 		void loadWeatherConfig();
+		void loadNotifications();
 	});
 
 	const card = 'rounded-2xl border border-line-soft bg-surface p-5 shadow-sm';
@@ -1477,6 +1581,125 @@
 				<p class="mt-2 text-xs text-ink-soft">No matching places — try another spelling.</p>
 			{/if}
 		</div>
+	</section>
+
+	<section class={card} id="notifications">
+		<h2 class="mb-1 flex items-center gap-2 font-display text-lg font-semibold text-ink">
+			<Bell size={18} strokeWidth={2.4} /> Email notifications
+		</h2>
+		<p class="mb-4 text-sm text-ink-soft">
+			Get a proactive email digest of the tasks that are overdue or coming up. Daily and weekly
+			digests are sent in the household timezone and only ever include tasks you are allowed to
+			see.
+		</p>
+
+		{#if !notifSmtpConfigured}
+			<p class="mb-4 rounded-xl border border-line-soft bg-surface2 p-3 text-xs text-ink-soft">
+				Outbound email (SMTP) isn&rsquo;t configured on this instance yet. You can save your
+				preferences now; digests will begin sending once a platform admin configures SMTP.
+			</p>
+		{/if}
+
+		{#if notifPrefs}
+			<div class="rounded-xl border border-line-soft p-3">
+				<label class="flex min-h-[44px] items-center gap-3">
+					<input type="checkbox" class="h-5 w-5" bind:checked={notifPrefs.dailyEnabled} />
+					<span class="text-sm font-semibold text-ink">Daily morning digest</span>
+				</label>
+				<div class="mt-2">
+					<label class={label} for="notif-hour">Delivery time ({notifTimezone})</label>
+					<select id="notif-hour" class={field} bind:value={notifPrefs.deliveryHour}>
+						{#each NOTIF_HOURS as h (h.value)}
+							<option value={h.value}>{h.label}</option>
+						{/each}
+					</select>
+				</div>
+			</div>
+
+			<div class="mt-3 rounded-xl border border-line-soft p-3">
+				<label class="flex min-h-[44px] items-center gap-3">
+					<input type="checkbox" class="h-5 w-5" bind:checked={notifPrefs.weeklyEnabled} />
+					<span class="text-sm font-semibold text-ink">Weekly planning digest</span>
+				</label>
+				<div class="mt-2">
+					<label class={label} for="notif-weekday">Day of week</label>
+					<select id="notif-weekday" class={field} bind:value={notifPrefs.weeklyDay}>
+						{#each NOTIF_WEEKDAYS as day, i (day)}
+							<option value={i}>{day}</option>
+						{/each}
+					</select>
+					<p class="mt-1.5 text-xs text-ink-soft">
+						Uses the same delivery time as the daily digest.
+					</p>
+				</div>
+			</div>
+
+			<div class="mt-3 grid gap-3 sm:grid-cols-2">
+				<div>
+					<label class={label} for="notif-scope">Task scope</label>
+					<select id="notif-scope" class={field} bind:value={notifPrefs.scope}>
+						{#each NOTIF_SCOPE_OPTIONS as opt (opt.value)}
+							<option value={opt.value}>{opt.label}</option>
+						{/each}
+					</select>
+				</div>
+				<div>
+					<label class={label} for="notif-window">Approaching window</label>
+					<select id="notif-window" class={field} bind:value={notifPrefs.approachingDays}>
+						{#each NOTIF_APPROACHING_OPTIONS as opt (opt.value)}
+							<option value={opt.value}>{opt.label}</option>
+						{/each}
+					</select>
+				</div>
+			</div>
+
+			<fieldset class="mt-4">
+				<legend class={label}>Categories to include</legend>
+				<div class="space-y-1">
+					<label class="flex min-h-[36px] items-center gap-3 text-sm text-ink">
+						<input type="checkbox" class="h-5 w-5" bind:checked={notifPrefs.includeOverdue} />
+						Overdue tasks
+					</label>
+					<label class="flex min-h-[36px] items-center gap-3 text-sm text-ink">
+						<input type="checkbox" class="h-5 w-5" bind:checked={notifPrefs.includeApproaching} />
+						Due today &amp; approaching
+					</label>
+					<label class="flex min-h-[36px] items-center gap-3 text-sm text-ink">
+						<input type="checkbox" class="h-5 w-5" bind:checked={notifPrefs.includeStarredMyDay} />
+						My Day &amp; Starred
+					</label>
+					<label class="flex min-h-[36px] items-center gap-3 text-sm text-ink">
+						<input type="checkbox" class="h-5 w-5" bind:checked={notifPrefs.includeWeeklySummary} />
+						Weekly activity recap (weekly digest)
+					</label>
+					<label class="flex min-h-[36px] items-center gap-3 text-sm text-ink">
+						<input type="checkbox" class="h-5 w-5" bind:checked={notifPrefs.skipWhenEmpty} />
+						Only send when there are tasks to show
+					</label>
+				</div>
+			</fieldset>
+
+			<div class="mt-4 flex flex-col gap-2 sm:flex-row">
+				<button
+					type="button"
+					class="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-on-primary hover:opacity-90 disabled:opacity-50"
+					on:click={saveNotifications}
+					disabled={savingNotif}
+				>
+					<Check size={16} strokeWidth={2.6} /> {savingNotif ? 'Saving…' : 'Save preferences'}
+				</button>
+				<button
+					type="button"
+					class="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-line px-4 text-sm font-semibold text-ink hover:bg-surface2 disabled:opacity-50"
+					on:click={sendPreviewDigest}
+					disabled={sendingPreview || !notifSmtpConfigured}
+				>
+					<Mail size={16} strokeWidth={2.4} /> {sendingPreview ? 'Sending…' : 'Send preview digest'}
+				</button>
+			</div>
+		{:else}
+			<p class="text-sm text-ink-soft">Loading notification preferences…</p>
+		{/if}
 	</section>
 
 	<section class={card}>

@@ -15,6 +15,7 @@ import { log } from './logger';
 import { onError, onNotFound, requestLogger } from './request-log';
 import { purgeAllFamilies } from './trash';
 import { calendarSyncIntervalMinutes, syncAllFamilies } from './calendar-sync';
+import { notificationSweepIntervalMinutes, sendDueNotificationDigests } from './notifications';
 
 import { authRoutes } from './routes/auth';
 import { familyRoutes } from './routes/families';
@@ -24,6 +25,7 @@ import { workspaceRoutes } from './routes/workspace';
 import { publicCalendarRoutes, calendarRoutes } from './routes/calendars';
 import { publicWishlistRoutes, wishlistShareRoutes } from './routes/wishlists';
 import { weatherRoutes } from './routes/weather';
+import { notificationRoutes, publicNotificationRoutes } from './routes/notifications';
 import mcpRoutes from './routes/mcp';
 import { createMcpEndpoint } from './mcp/handler';
 import { setInternalFetch } from './mcp/caller';
@@ -65,12 +67,17 @@ app.route('/api/v1/calendars', calendarRoutes);
 // Weather for the My Day briefing + Day Planner (household location, Open-Meteo
 // forecast and geocoding). Mounted before the catch-all workspace group.
 app.route('/api/v1/weather', weatherRoutes);
+// Per-user daily/weekly email digest preferences and the preview-send endpoint.
+app.route('/api/v1/notifications', notificationRoutes);
 // Public outbound ICS subscription — deliberately outside /api/v1: it
 // authenticates with a SHA-256-hashed `cl_cal_` token in the registry, not a JWT.
 app.route('/api/cal', publicCalendarRoutes);
 // Public wishlist / registry guest view — also outside /api/v1, authenticating
 // with a SHA-256-hashed `cl_wish_` token rather than a JWT.
 app.route('/api/wish', publicWishlistRoutes);
+// Public one-click unsubscribe for email digests — outside /api/v1, verifying a
+// signed purpose-scoped token rather than a JWT.
+app.route('/api/notifications', publicNotificationRoutes);
 // Authenticated wishlist-share management (/lists/:id/share, /tasks/:id/claim).
 // Mounted before the workspace catch-all so its nested paths win.
 app.route('/api/v1', wishlistShareRoutes);
@@ -139,6 +146,14 @@ if (process.env.NODE_ENV !== 'test') {
       if (calendarMinutes > 0) {
         void syncAllFamilies();
         setInterval(() => void syncAllFamilies(), calendarMinutes * 60 * 1000).unref();
+      }
+
+      // Email digests: sweep for due daily/weekly digests on an interval
+      // (default 15 min, 0 disables). A no-op when SMTP is unconfigured.
+      const notificationMinutes = notificationSweepIntervalMinutes();
+      if (notificationMinutes > 0) {
+        void sendDueNotificationDigests();
+        setInterval(() => void sendDueNotificationDigests(), notificationMinutes * 60 * 1000).unref();
       }
     } catch (error) {
       log.error('registry database could not be opened — exiting', {

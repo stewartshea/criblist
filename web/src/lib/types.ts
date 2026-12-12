@@ -661,3 +661,52 @@ export interface SyncTemplateResponse {
 	template: TemplateRecord;
 	dryRun: boolean;
 }
+
+// ---------------------------------------------------------------------------
+// Email notification digests (see api/src/notifications.ts)
+// ---------------------------------------------------------------------------
+
+/** Which of the caller's visible tasks a digest includes. */
+export type NotificationScope = 'all' | 'assigned_or_private' | 'assigned' | 'family';
+
+export type DigestCadence = 'daily' | 'weekly';
+
+export interface NotificationPreferences {
+	userId: string;
+	dailyEnabled: boolean;
+	weeklyEnabled: boolean;
+	/** 0..23, evaluated in the household timezone. */
+	deliveryHour: number;
+	/** 0..6, 0 = Sunday. */
+	weeklyDay: number;
+	scope: NotificationScope;
+	approachingDays: number;
+	includeOverdue: boolean;
+	includeApproaching: boolean;
+	includeStarredMyDay: boolean;
+	includeWeeklySummary: boolean;
+	skipWhenEmpty: boolean;
+	lastDailySentDate: string | null;
+	lastWeeklySentDate: string | null;
+	lastSentAt: string | null;
+	lastError: string | null;
+	createdAt: string | null;
+	updatedAt: string | null;
+}
+
+export interface NotificationPreferencesResponse {
+	preferences: NotificationPreferences;
+	timezone: string;
+	smtpConfigured: boolean;
+}
+
+export interface DigestTestResponse {
+	message: string;
+	counts: {
+		overdue: number;
+		dueToday: number;
+		approaching: number;
+		starredMyDay: number;
+		total: number;
+	};
+}
